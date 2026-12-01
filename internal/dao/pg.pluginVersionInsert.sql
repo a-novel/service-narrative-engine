@@ -1,5 +1,6 @@
 -- A version and its translations are stored by one statement, so the registry holds both or neither. Each
--- translation takes the key of the version stored with it.
+-- translation takes the key of the version stored with it. PostgreSQL checks the translations' foreign key when
+-- the statement ends, so it finds the version although the parts of the WITH share one snapshot.
 WITH
   version AS (
     INSERT INTO

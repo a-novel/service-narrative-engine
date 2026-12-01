@@ -62,7 +62,7 @@ func TestPgPluginVersionInsert(t *testing.T) {
 	signed := request(composer1110, pluginMigration(composer1110), english)
 	signed.Proof, signed.APIKeyID = new(pluginProof), new(pluginAPIKeyID)
 
-	untitled := english
+	untitled := french
 	untitled.Title = ""
 
 	testCases := []struct {
@@ -100,9 +100,9 @@ func TestPgPluginVersionInsert(t *testing.T) {
 			request: request(composer100Dev, nil, english),
 		},
 		{
+			// The registry keeps the version it holds, whatever the new one carries.
 			name: "Error/Exists",
 
-			// The registry keeps the version it holds, whatever the new one carries.
 			request: request(composer100, pluginMigration(composer100), english, french),
 
 			expectErr: dao.ErrPluginVersionExists,
