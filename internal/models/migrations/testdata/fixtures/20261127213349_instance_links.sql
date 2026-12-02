@@ -1,16 +1,23 @@
 -- A fixture runs after its matching migration and seeds data for the rollback. The first fixture instance writes
 -- its links and the second never does, so the down migration drops both columns while one holds a list and a
 -- stamp, and recounts a project whose bytes include them.
-UPDATE instances
-SET
-  links = '[{"source": "scenes/a", "destination": {"id": "00000000-0000-0000-0000-000000000032", "target": "scenes/a"}, "relationship": "therefore"}]',
-  links_updated_at = '2026-11-27T00:00:00.000001Z'
-WHERE
-  id = '00000000-0000-0000-0000-000000000031';
-
--- The checks fail the roundtrip unless the schema keeps what the service relies on.
+--
+-- The checks fail the roundtrip unless the write applied and the schema keeps what the service relies on. The
+-- byte trigger of the write fires before the next statement, so the checks read the count with the links in it.
 DO $$
 BEGIN
+  UPDATE instances
+  SET
+    links = '[{"source": "scenes/a", "destination": {"id": "00000000-0000-0000-0000-000000000032", "target": "scenes/a"}, "relationship": "therefore"}]',
+    links_updated_at = '2026-11-27T00:00:00.000001Z'
+  WHERE
+    id = '00000000-0000-0000-0000-000000000031';
+
+  -- A write that matches no instance would leave the rollback two empty columns to drop.
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'the fixture wrote no links, so the rollback drops empty columns';
+  END IF;
+
   -- An instance that never wrote its links holds an empty list and no stamp.
   IF NOT EXISTS (
     SELECT
