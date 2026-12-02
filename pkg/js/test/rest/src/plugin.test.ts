@@ -1,26 +1,273 @@
+import pluginExportsCases from "../../../../../internal/core/testdata/plugin.exports.cases.json";
 import { accessToken, api, authApi } from "./fixtures";
 
-import { describe, expect, it } from "vitest";
+import { createHash, randomUUID } from "node:crypto";
+
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { expectStatus } from "@a-novel-kit/nodelib-test/http";
 import { anonymousAccessToken } from "@a-novel/service-authentication-rest-test";
 import {
+  PluginExportsSchema,
+  type PluginVersionChecksums,
+  type PluginVersionPublishRequest,
   pluginList,
   pluginManifestGet,
   pluginMessagesGet,
+  pluginMessagesUpdate,
   pluginMigrationGet,
   pluginUIGet,
+  pluginVersionChecksumsList,
   pluginVersionList,
+  pluginVersionProofsUpdate,
+  pluginVersionPublish,
 } from "@a-novel/service-narrative-engine-rest";
 
-// The registry takes versions from its publish route alone, which these tests cannot call yet. They cover what
-// the read routes answer for a version the registry lacks, and for a request they refuse.
+// A version the registry lacks, for what the read routes answer without one.
 const absent = { plugin: "absent-plugin", version: "1.0.0" };
+
+// The registry never removes a version, so each run publishes plugins of its own. The test stack runs without
+// service tokens, so its registry takes a publication without a request token, and JSON Keys holds no API key
+// to sign one with.
+const run = randomUUID().slice(0, 8);
+const plugin = `test-${run}`;
+// A plugin that only has a prerelease, which no list returns.
+const unreleased = `test-${run}-dev`;
+
+const english = {
+  title: "Test plugin",
+  description: "A plugin the tests publish.",
+  messages: { exports: { items: "Items" } },
+};
+const french = {
+  title: "Greffon de test",
+  description: "Un greffon que les tests publient.",
+  messages: { exports: { items: "Éléments" } },
+};
+
+const migration = "export default (content) => ({ migrated: content });";
+
+/** Returns a version of the run's plugin that the registry takes, with the members of `change` in place of its own. */
+function versionOf(version: string, change: Partial<PluginVersionPublishRequest> = {}): PluginVersionPublishRequest {
+  return {
+    plugin,
+    version,
+    schema: { type: "object", default: { items: [] }, properties: { items: { type: "array" } } },
+    exports: { items: { name: "exports.items", select: "$.items[*]", id: "/id", label: "/title" } },
+    ui: `export default ${JSON.stringify(`ui ${version}`)};`,
+    languages: { en: english },
+    ...change,
+  };
+}
+
+/** Publishes a version as its publisher does: as the JSON it would sign. */
+async function publish(version: unknown): Promise<void> {
+  await pluginVersionPublish(api, undefined, JSON.stringify(version));
+}
+
+/** Returns the checksum the registry gives a module: the SHA-256 of its bytes, in lowercase hex. */
+function checksumOf(source: string): string {
+  return createHash("sha256").update(source).digest("hex");
+}
+
+const first = versionOf("1.0.0");
+const second = versionOf("1.1.0", { migration, languages: { en: english, fr: french } });
+const prerelease = versionOf("2.0.0-dev.1");
+
+// The versions every test reads, in the order the suite publishes them.
+const published = [first, second, prerelease, versionOf("0.1.0-dev.1", { plugin: unreleased })];
+
+beforeAll(async () => {
+  for (const version of published) {
+    await publish(version);
+  }
+});
+
+describe("pluginVersionPublish", () => {
+  it("publishes a version whole", async () => {
+    const version = versionOf("1.0.0", { plugin: `${plugin}-whole`, migration });
+    await expect(publish(version)).resolves.toBeUndefined();
+
+    await expect(pluginManifestGet(api, accessToken, version)).resolves.toMatchObject({
+      plugin: version.plugin,
+      version: "1.0.0",
+      schema: version.schema,
+      exports: version.exports,
+      hasMigration: true,
+    });
+  });
+
+  it("stores neither a proof nor the ID of a key for a version published without a request token", async () => {
+    const manifest = await pluginManifestGet(api, accessToken, first);
+    expect(manifest.proof).toBeUndefined();
+    expect(manifest.apiKeyID).toBeUndefined();
+  });
+
+  it("returns 409 for a version the registry holds, and leaves it as it is", async () => {
+    await expectStatus(publish({ ...first, ui: "export default 'another module';" }), 409);
+
+    const module = await pluginUIGet(api, accessToken, first);
+    await expect(module.text()).resolves.toBe(first.ui);
+  });
+
+  it.each([
+    ["a schema that uses a format", { schema: { type: "string", format: "date" } }, { schema: "pluginschema" }],
+    [
+      "a schema that references another document",
+      { schema: { properties: { beat: { $ref: "https://example.com/beat.json" } } } },
+      { schema: "pluginschema" },
+    ],
+    [
+      "an export whose path leaves the subset",
+      { exports: { items: { name: "exports.items", select: "$..items[*]", id: "/id", label: "/title" } } },
+      { exports: "pluginexports" },
+    ],
+    ["a version without English", { languages: { fr: french } }, { languages: "pluginenglish" }],
+    [
+      "an English without a title",
+      { languages: { en: { ...english, title: "" } } },
+      { "languages[en].title": "required" },
+    ],
+    ["an empty UI module", { ui: "" }, { ui: "min" }],
+    ["a version with build metadata", { version: "3.0.0+build.5" }, { version: "pluginversion" }],
+    ["a name that is no DNS label", { plugin: "Test Plugin" }, { plugin: "dns_rfc1035_label" }],
+    // No key vouches for a proof sent without a request token.
+    ["a proof sent without a request token", { proof: "header.claims.signature" }, { proof: "pluginproof" }],
+  ])("returns 422 naming the field for %s, and stores nothing", async (_, change, invalidFields) => {
+    const refused = { ...versionOf("3.0.0"), ...change };
+
+    await expect(publish(refused)).rejects.toMatchObject({ status: 422, tags: { invalidFields } });
+    await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "3.0.0" }), 404);
+  });
+
+  it("returns 400 for a body that is no JSON", async () => {
+    await expectStatus(pluginVersionPublish(api, undefined, `{"plugin": "${plugin}",`), 400);
+  });
+
+  it("returns 400 for a member the registry does not know, and stores nothing", async () => {
+    // The link rules of a manifest, which the registry does not store yet.
+    const withLinks = { ...versionOf("4.0.0"), links: { items: [] } };
+
+    await expectStatus(publish(withLinks), 400);
+    await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "4.0.0" }), 404);
+  });
+});
+
+describe("pluginMessagesUpdate", () => {
+  // A version of its own, so the translations the other tests read stay as published.
+  const translated = versionOf("1.0.0", { plugin: `${plugin}-messages` });
+
+  /** Replaces translations of that version as their publisher does: as the JSON it would sign. */
+  async function update(body: Record<string, unknown>): Promise<void> {
+    await pluginMessagesUpdate(
+      api,
+      undefined,
+      JSON.stringify({ plugin: translated.plugin, version: "1.0.0", ...body })
+    );
+  }
+
+  beforeAll(async () => {
+    await publish(translated);
+  });
+
+  it("replaces a language, which reads back as sent", async () => {
+    const renamed = { ...english, title: "Test plugin, renamed", messages: { exports: { items: "Entries" } } };
+    await expect(update({ languages: { en: renamed } })).resolves.toBeUndefined();
+
+    await expect(pluginMessagesGet(api, accessToken, { ...translated, language: "en" })).resolves.toEqual({
+      language: "en",
+      ...renamed,
+    });
+  });
+
+  it("adds a language, and keeps the ones the body leaves out", async () => {
+    await expect(update({ languages: { fr: french } })).resolves.toBeUndefined();
+
+    await expect(pluginMessagesGet(api, accessToken, { ...translated, language: "fr" })).resolves.toEqual({
+      language: "fr",
+      ...french,
+    });
+    await expect(pluginMessagesGet(api, accessToken, { ...translated, language: "en" })).resolves.toMatchObject({
+      language: "en",
+    });
+  });
+
+  it("leaves the manifest of the version as it was published", async () => {
+    const before = await pluginManifestGet(api, accessToken, translated);
+    await update({ languages: { es: { ...english, title: "Complemento de prueba" } } });
+
+    await expect(pluginManifestGet(api, accessToken, translated)).resolves.toEqual(before);
+  });
+
+  it("returns 404 for an absent version", async () => {
+    await expectStatus(update({ ...absent, languages: { en: english } }), 404);
+  });
+
+  it("returns 422 naming the field for a language without a title, and stores nothing", async () => {
+    const refused = update({ languages: { de: { ...english, title: "" }, it: english } });
+
+    await expect(refused).rejects.toMatchObject({
+      status: 422,
+      tags: { invalidFields: { "languages[de].title": "required" } },
+    });
+    await expectStatus(pluginMessagesGet(api, accessToken, { ...translated, language: "it" }), 404);
+  });
+
+  it("returns 422 for a body that names no language", async () => {
+    await expect(update({ languages: {} })).rejects.toMatchObject({
+      status: 422,
+      tags: { invalidFields: { languages: "min" } },
+    });
+  });
+
+  it("returns 400 for a member the registry does not know, and stores nothing", async () => {
+    // A proof belongs to the modules of a version, which this route does not write.
+    await expectStatus(update({ languages: { pt: english }, proof: "header.claims.signature" }), 400);
+    await expectStatus(pluginMessagesGet(api, accessToken, { ...translated, language: "pt" }), 404);
+  });
+});
+
+describe("pluginVersionProofsUpdate", () => {
+  it("returns 401 without a request token, on a stack that takes every other request without one", async () => {
+    const body = { proofs: [{ plugin, version: "1.0.0", proof: "header.claims.signature" }] };
+
+    await expectStatus(pluginVersionProofsUpdate(api, undefined, JSON.stringify(body)), 401);
+  });
+});
+
+// The server's tests run the same cases, so both validators agree on each of them.
+describe("PluginExportsSchema", () => {
+  it("has cases to check", () => {
+    expect(pluginExportsCases.length).toBeGreaterThan(0);
+  });
+
+  for (const testCase of pluginExportsCases) {
+    it(`agrees with the server on ${testCase.name}`, () => {
+      expect(PluginExportsSchema.safeParse(testCase.document).success).toBe(testCase.valid);
+    });
+  }
+});
 
 describe("pluginList", () => {
   it("returns a page of plugins with their total", async () => {
     const page = await pluginList(api, accessToken);
+    expect(page.plugins.length).toBeGreaterThan(0);
     expect(page.total).toBeGreaterThanOrEqual(page.plugins.length);
+  });
+
+  it("lists a published plugin with its latest release, in English", async () => {
+    const { plugins } = await pluginList(api, accessToken, { limit: 500 });
+    expect(plugins).toContainEqual({ name: plugin, version: "1.1.0", ...english, messages: undefined });
+  });
+
+  it("reads a plugin in a language its latest release is translated in", async () => {
+    const { plugins } = await pluginList(api, accessToken, { language: "fr", limit: 500 });
+    expect(plugins).toContainEqual({ name: plugin, version: "1.1.0", ...french, messages: undefined });
+  });
+
+  it("leaves out a plugin that only has a prerelease", async () => {
+    const { plugins } = await pluginList(api, accessToken, { limit: 500 });
+    expect(plugins.map(({ name }) => name)).not.toContain(unreleased);
   });
 
   it("reads in English a language no plugin is translated in", async () => {
@@ -48,6 +295,31 @@ describe("pluginList", () => {
 });
 
 describe("pluginManifestGet", () => {
+  it("returns the manifest of a published version", async () => {
+    const before = Date.now();
+    const manifest = await pluginManifestGet(api, accessToken, second);
+
+    expect(manifest).toMatchObject({
+      plugin,
+      version: "1.1.0",
+      schema: second.schema,
+      exports: second.exports,
+      hasMigration: true,
+      uiChecksum: checksumOf(second.ui),
+    });
+    expect(manifest.publishedAt.getTime()).toBeLessThanOrEqual(before);
+  });
+
+  it("gives two versions with the same schema the same schema checksum", async () => {
+    const [older, newer] = await Promise.all([first, second].map((v) => pluginManifestGet(api, accessToken, v)));
+    expect(older.hasMigration).toBe(false);
+    expect(older.schemaChecksum).toBe(newer.schemaChecksum);
+  });
+
+  it("returns a prerelease by its exact name", async () => {
+    await expect(pluginManifestGet(api, accessToken, prerelease)).resolves.toMatchObject({ version: "2.0.0-dev.1" });
+  });
+
   it("returns 404 for an absent version", async () => {
     await expectStatus(pluginManifestGet(api, accessToken, absent), 404);
   });
@@ -68,6 +340,12 @@ describe("pluginManifestGet", () => {
 });
 
 describe("pluginUIGet", () => {
+  it("returns the UI module of a published version as JavaScript", async () => {
+    const module = await pluginUIGet(api, accessToken, second);
+    expect(module.type).toBe("text/javascript;charset=utf-8");
+    await expect(module.text()).resolves.toBe(second.ui);
+  });
+
   it("returns 404 for an absent version", async () => {
     await expectStatus(pluginUIGet(api, accessToken, absent), 404);
   });
@@ -78,6 +356,15 @@ describe("pluginUIGet", () => {
 });
 
 describe("pluginMigrationGet", () => {
+  it("returns the migration module of a published version", async () => {
+    const module = await pluginMigrationGet(api, accessToken, second);
+    await expect(module.text()).resolves.toBe(migration);
+  });
+
+  it("returns 404 for a version published without a migration", async () => {
+    await expectStatus(pluginMigrationGet(api, accessToken, first), 404);
+  });
+
   it("returns 404 for an absent version", async () => {
     await expectStatus(pluginMigrationGet(api, accessToken, absent), 404);
   });
@@ -88,6 +375,21 @@ describe("pluginMigrationGet", () => {
 });
 
 describe("pluginMessagesGet", () => {
+  it("returns the translations of a published version in each of its languages", async () => {
+    await expect(pluginMessagesGet(api, accessToken, { ...second, language: "en" })).resolves.toEqual({
+      language: "en",
+      ...english,
+    });
+    await expect(pluginMessagesGet(api, accessToken, { ...second, language: "fr" })).resolves.toEqual({
+      language: "fr",
+      ...french,
+    });
+  });
+
+  it("returns 404 for a language the version is not translated in", async () => {
+    await expectStatus(pluginMessagesGet(api, accessToken, { ...first, language: "fr" }), 404);
+  });
+
   it("returns 404 for an absent version", async () => {
     await expectStatus(pluginMessagesGet(api, accessToken, { ...absent, language: "en" }), 404);
   });
@@ -98,6 +400,22 @@ describe("pluginMessagesGet", () => {
 });
 
 describe("pluginVersionList", () => {
+  it("returns the releases published after a version, oldest first, without the prereleases", async () => {
+    const { schemaChecksum } = await pluginManifestGet(api, accessToken, second);
+
+    await expect(pluginVersionList(api, accessToken, { plugin, after: "0.0.0" })).resolves.toEqual({
+      versions: [
+        { version: "1.0.0", hasMigration: false, schemaChecksum },
+        { version: "1.1.0", hasMigration: true, schemaChecksum },
+      ],
+      total: 2,
+    });
+    await expect(pluginVersionList(api, accessToken, { plugin, after: "1.0.0" })).resolves.toEqual({
+      versions: [{ version: "1.1.0", hasMigration: true, schemaChecksum }],
+      total: 1,
+    });
+  });
+
   it("returns an empty page for a plugin the registry lacks", async () => {
     await expect(pluginVersionList(api, accessToken, { plugin: absent.plugin, after: "1.0.0" })).resolves.toEqual({
       versions: [],
@@ -117,5 +435,83 @@ describe("pluginVersionList", () => {
 
   it("returns 422 for a page over 500 releases", async () => {
     await expectStatus(pluginVersionList(api, accessToken, { plugin: absent.plugin, after: "1.0.0", limit: 501 }), 422);
+  });
+});
+
+describe("pluginVersionChecksumsList", () => {
+  /** Reads the list from `offset` to its end, in pages of `limit` versions. */
+  async function listFrom(offset: number, limit: number): Promise<PluginVersionChecksums[]> {
+    const versions: PluginVersionChecksums[] = [];
+
+    for (;;) {
+      const page = await pluginVersionChecksumsList(api, undefined, { limit, offset: offset + versions.length });
+      versions.push(...page.versions);
+
+      if (page.versions.length === 0 || offset + versions.length >= page.total) return versions;
+    }
+  }
+
+  /** Names a version as the registry keys it. */
+  const key = ({ plugin, version }: { plugin: string; version: string }) => `${plugin}@${version}`;
+
+  // Other tests publish into the same registry, so each test reads the whole list and keeps the versions the
+  // suite published first.
+  const publishedKeys = published.map(key);
+  const ownVersions = (versions: PluginVersionChecksums[]) =>
+    versions.filter((version) => publishedKeys.includes(key(version)));
+
+  it("lists every version oldest first, the prereleases among them", async () => {
+    const versions = await listFrom(0, 500);
+
+    expect(ownVersions(versions).map(key)).toEqual(publishedKeys);
+
+    const dates = versions.map(({ publishedAt }) => publishedAt.getTime());
+    expect(dates).toEqual([...dates].sort((a, b) => a - b));
+  });
+
+  it("carries the SHA-256 of each module a version was published with", async () => {
+    const listed = ownVersions(await listFrom(0, 500));
+    expect(listed).toHaveLength(published.length);
+
+    for (const [index, version] of published.entries()) {
+      expect(listed[index].uiChecksum).toBe(checksumOf(version.ui));
+      expect(listed[index].migrationChecksum).toBe(version.migration && checksumOf(version.migration));
+    }
+
+    // Only the second version ships a migration.
+    expect(listed.filter(({ migrationChecksum }) => migrationChecksum !== undefined).map(key)).toEqual([key(second)]);
+  });
+
+  it("carries no key for a version published without a request token", async () => {
+    const listed = ownVersions(await listFrom(0, 500));
+    expect(listed).toHaveLength(published.length);
+
+    for (const version of listed) {
+      expect(version.apiKeyID).toBeUndefined();
+    }
+  });
+
+  it("pages through the versions with limit and offset", async () => {
+    const versions = await listFrom(0, 500);
+    const start = versions.findIndex((version) => key(version) === key(first));
+    expect(start).toBeGreaterThanOrEqual(0);
+
+    const page = await pluginVersionChecksumsList(api, undefined, { limit: 2, offset: start });
+    expect(page.versions.map(key)).toEqual(versions.slice(start, start + 2).map(key));
+    expect(page.total).toBeGreaterThanOrEqual(versions.length);
+
+    // Pages of two versions hold what one page of 500 does.
+    expect(ownVersions(await listFrom(start, 2)).map(key)).toEqual(publishedKeys);
+  });
+
+  it("returns an empty page past the end", async () => {
+    await expect(pluginVersionChecksumsList(api, undefined, { limit: 500, offset: 1000000 })).resolves.toEqual({
+      versions: [],
+      total: 0,
+    });
+  });
+
+  it("returns 422 for a page over 500 versions", async () => {
+    await expectStatus(pluginVersionChecksumsList(api, undefined, { limit: 501 }), 422);
   });
 });
