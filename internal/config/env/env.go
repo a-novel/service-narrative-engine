@@ -65,6 +65,34 @@ const (
 // new row, with its log.
 var RestRateLimitDocumentWriteDefault = lo.Must(httpf.ParseRate("3/1m"))
 
+// The windows that cap the versions one API key publishes. Versions are published rarely, by the platform's
+// own keys, so a faster publisher is a mistake or a leaked key.
+var (
+	// RestRateLimitPluginVersionWriteBurstDefault lets a release publish two versions in a row.
+	RestRateLimitPluginVersionWriteBurstDefault = lo.Must(httpf.ParseRate("2/1m"))
+	// RestRateLimitPluginVersionWriteDefault holds a key to five versions in a quarter of an hour.
+	RestRateLimitPluginVersionWriteDefault = lo.Must(httpf.ParseRate("5/15m"))
+)
+
+// The windows that cap the other writes one API key sends the registry. A release sends them as rarely as it
+// publishes, so they take the windows of a publication.
+var (
+	// RestRateLimitPluginMessagesWriteBurstDefault lets a key replace the translations of two versions in a
+	// row.
+	RestRateLimitPluginMessagesWriteBurstDefault = lo.Must(httpf.ParseRate("2/1m"))
+	// RestRateLimitPluginMessagesWriteDefault holds a key to five writes of translations in a quarter of an
+	// hour.
+	RestRateLimitPluginMessagesWriteDefault = lo.Must(httpf.ParseRate("5/15m"))
+	// RestRateLimitPluginProofsWriteBurstDefault lets a key sign two batches of versions again in a row.
+	RestRateLimitPluginProofsWriteBurstDefault = lo.Must(httpf.ParseRate("2/1m"))
+	// RestRateLimitPluginProofsWriteDefault holds a key to five batches in a quarter of an hour, 500 versions.
+	RestRateLimitPluginProofsWriteDefault = lo.Must(httpf.ParseRate("5/15m"))
+)
+
+// RestRateLimitPluginChecksumsReadDefault lets a key page through the whole registry before it signs its
+// versions again: thirty pages a minute, 15,000 versions at the largest page.
+var RestRateLimitPluginChecksumsReadDefault = lo.Must(httpf.ParseRate("30/1m"))
+
 var (
 	// Postgres reaches PostgreSQL through the POSTGRES_* variables, with the fleet's pool bounds.
 	Postgres = postgrespresets.LoadConnection(getEnv, postgrespresets.ConnectionDefault)
@@ -92,6 +120,42 @@ var (
 	// one.
 	RestRateLimitDocumentWrite = config.LoadEnv(
 		getEnv("REST_RATE_LIMIT_DOCUMENT_WRITE"), RestRateLimitDocumentWriteDefault, httpf.ParseRate,
+	)
+
+	// RestRateLimitPluginVersionWriteBurst caps the versions each API key publishes within a short window.
+	RestRateLimitPluginVersionWriteBurst = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_VERSION_WRITE_BURST"), RestRateLimitPluginVersionWriteBurstDefault,
+		httpf.ParseRate,
+	)
+	// RestRateLimitPluginVersionWrite caps the versions each API key publishes within a long window.
+	RestRateLimitPluginVersionWrite = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_VERSION_WRITE"), RestRateLimitPluginVersionWriteDefault, httpf.ParseRate,
+	)
+	// RestRateLimitPluginMessagesWriteBurst caps the writes of translations each API key sends within a short
+	// window.
+	RestRateLimitPluginMessagesWriteBurst = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_MESSAGES_WRITE_BURST"), RestRateLimitPluginMessagesWriteBurstDefault,
+		httpf.ParseRate,
+	)
+	// RestRateLimitPluginMessagesWrite caps the writes of translations each API key sends within a long
+	// window.
+	RestRateLimitPluginMessagesWrite = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_MESSAGES_WRITE"), RestRateLimitPluginMessagesWriteDefault, httpf.ParseRate,
+	)
+	// RestRateLimitPluginProofsWriteBurst caps the requests each API key sends to sign versions again within a
+	// short window.
+	RestRateLimitPluginProofsWriteBurst = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_PROOFS_WRITE_BURST"), RestRateLimitPluginProofsWriteBurstDefault,
+		httpf.ParseRate,
+	)
+	// RestRateLimitPluginProofsWrite caps the requests each API key sends to sign versions again within a long
+	// window.
+	RestRateLimitPluginProofsWrite = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_PROOFS_WRITE"), RestRateLimitPluginProofsWriteDefault, httpf.ParseRate,
+	)
+	// RestRateLimitPluginChecksumsRead caps the pages of checksums each API key reads.
+	RestRateLimitPluginChecksumsRead = config.LoadEnv(
+		getEnv("REST_RATE_LIMIT_PLUGIN_CHECKSUMS_READ"), RestRateLimitPluginChecksumsReadDefault, httpf.ParseRate,
 	)
 
 	// MaxContentSize caps the content of an instance, in bytes of JSON.

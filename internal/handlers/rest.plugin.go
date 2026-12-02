@@ -65,6 +65,13 @@ type PluginManifest struct {
 	// UIChecksum is the SHA-256 of the UI module in lowercase hex.
 	UIChecksum string `json:"uiChecksum"`
 
+	// Proof is the token the publisher's API key signed for the version, a compact JWT of type "proof+jwt".
+	// Absent for a version published without a key.
+	Proof *string `json:"proof,omitempty"`
+	// APIKeyID is the ID of the API key that signed Proof, which JSON Keys serves by that ID. Absent when
+	// Proof is.
+	APIKeyID *string `json:"apiKeyID,omitempty"`
+
 	PublishedAt time.Time `json:"publishedAt"`
 }
 
@@ -77,6 +84,8 @@ func loadPluginManifest(manifest *core.PluginManifest) PluginManifest {
 		HasMigration:   manifest.HasMigration,
 		SchemaChecksum: manifest.SchemaChecksum,
 		UIChecksum:     manifest.UIChecksum,
+		Proof:          manifest.Proof,
+		APIKeyID:       manifest.APIKeyID,
 		PublishedAt:    manifest.PublishedAt,
 	}
 }
@@ -92,6 +101,24 @@ type PluginMessages struct {
 	Description string `json:"description"`
 	// Messages holds the translations of the plugin's interface and of its schema, by key.
 	Messages json.RawMessage `json:"messages"`
+}
+
+// PluginTranslation is the REST representation of the translations a publisher writes for one version of a
+// plugin in one language.
+type PluginTranslation struct {
+	// Title names the plugin in the list of plugins.
+	Title string `json:"title"`
+	// Description says what the plugin does, in the list of plugins.
+	Description string `json:"description"`
+	// Messages holds the translations of the plugin's interface and of its schema, by key.
+	Messages json.RawMessage `json:"messages"`
+}
+
+// loadPluginTranslations returns the translations of a body, by language, as the core takes them.
+func loadPluginTranslations(languages map[string]PluginTranslation) map[string]core.PluginTranslation {
+	return lo.MapValues(languages, func(language PluginTranslation, _ string) core.PluginTranslation {
+		return core.PluginTranslation(language)
+	})
 }
 
 // PluginVersion is the REST representation of one release of a plugin, as an upgrade steps through it.
@@ -122,6 +149,53 @@ func loadPluginVersionPage(page *core.PluginVersionPage) PluginVersionPage {
 				Version:        version.Version,
 				HasMigration:   version.HasMigration,
 				SchemaChecksum: version.SchemaChecksum,
+			}
+		}),
+		Total: page.Total,
+	}
+}
+
+// PluginVersionChecksums is the REST representation of one version of a plugin with what signing it again
+// takes: the checksums its proof carries.
+type PluginVersionChecksums struct {
+	// Plugin is the plugin's name.
+	Plugin string `json:"plugin"`
+	// Version is the version, as a semantic version. A prerelease reads as one.
+	Version string `json:"version"`
+
+	// UIChecksum is the SHA-256 of the UI module in lowercase hex.
+	UIChecksum string `json:"uiChecksum"`
+	// MigrationChecksum is the SHA-256 of the migration module in lowercase hex. Absent when the version ships
+	// none.
+	MigrationChecksum *string `json:"migrationChecksum,omitempty"`
+
+	// APIKeyID is the ID of the API key that signed the proof of the version. Absent for a version published
+	// without a key.
+	APIKeyID *string `json:"apiKeyID,omitempty"`
+
+	PublishedAt time.Time `json:"publishedAt"`
+}
+
+// PluginVersionChecksumsPage is the REST representation of a page of the versions of every plugin, with their
+// checksums.
+type PluginVersionChecksumsPage struct {
+	Versions []PluginVersionChecksums `json:"versions"`
+
+	// Total counts every version of the registry, so a client paging through them knows when it holds them
+	// all.
+	Total int `json:"total"`
+}
+
+func loadPluginVersionChecksumsPage(page *core.PluginVersionChecksumsPage) PluginVersionChecksumsPage {
+	return PluginVersionChecksumsPage{
+		Versions: lo.Map(page.Versions, func(version *core.PluginVersionChecksums, _ int) PluginVersionChecksums {
+			return PluginVersionChecksums{
+				Plugin:            version.Plugin,
+				Version:           version.Version,
+				UIChecksum:        version.UIChecksum,
+				MigrationChecksum: version.MigrationChecksum,
+				APIKeyID:          version.APIKeyID,
+				PublishedAt:       version.PublishedAt,
 			}
 		}),
 		Total: page.Total,
