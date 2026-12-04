@@ -4,6 +4,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
+	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-playground/validator/v10/non-standard/validators"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -88,6 +92,504 @@ func validatePluginVersion(fl validator.FieldLevel) bool {
 	return err == nil
 }
 
+// The JSON Schema keywords that hold subschemas, by the shape draft 2020-12 gives their value. A subschema is
+// a JSON object or a boolean. A validator fails on another shape, or applies it its own way: one throws on an
+// "allOf" that holds an object, and refuses every value under a "not" that holds a list.
+var (
+	// pluginSchemaKeywords lists the keywords whose value is one subschema.
+	pluginSchemaKeywords = []string{
+		"additionalProperties", "contains", "contentSchema", "else", "if", "items", "not", "propertyNames", "then",
+		"unevaluatedItems", "unevaluatedProperties",
+	}
+	// pluginSchemaListKeywords lists the keywords whose value is a list of subschemas, of one at least.
+	pluginSchemaListKeywords = []string{"allOf", "anyOf", "oneOf", "prefixItems"}
+	// pluginSchemaMapKeywords lists the keywords whose value maps names to subschemas.
+	pluginSchemaMapKeywords = []string{"$defs", "dependentSchemas", "patternProperties", "properties"}
+)
+
+// pluginSchemaObjectKeywords lists the keywords under which a subschema may hold a JSON object: a subschema,
+// subschemas by name, or data under the last three. A validator reads an object under any other keyword as
+// a subschema, which this check does not read: an "$anchor" in it takes the place of one the schema declares,
+// and a "$ref" then leads there.
+var pluginSchemaObjectKeywords = slices.Concat(
+	pluginSchemaKeywords, pluginSchemaMapKeywords, []string{"default", "const", "dependentRequired"},
+)
+
+// pluginSchemaRefused lists the JSON Schema keywords a subschema of a plugin's schema cannot use, whatever
+// they hold. Draft 2020-12 lacks the two recursive ones, some validators lack the two dynamic ones, and
+// validators disagree on formats. "$schema" declares a dialect, and "$id", and "id" before draft 2020-12,
+// name a schema and move the base a "$ref" resolves against: only the root may hold one of the three, and
+// [validatePluginSchema] reads the root without them. Draft 2020-12 dropped the last three, which held
+// subschemas, and a validator may still apply them.
+var pluginSchemaRefused = []string{
+	"$dynamicRef", "$dynamicAnchor", "$recursiveRef", "$recursiveAnchor", "format", "$schema", "$id", "id",
+	"additionalItems", "definitions", "dependencies",
+}
+
+// pluginSchemaDialect is the only "$schema" the root of a plugin's schema may declare: JSON Schema 2020-12.
+const pluginSchemaDialect = "https://json-schema.org/draft/2020-12/schema"
+
+// pluginSchemaTypes lists the names "type" takes (JSON Schema 2020-12, Validation, section 6.1.1).
+var pluginSchemaTypes = []string{"array", "boolean", "integer", "null", "number", "object", "string"}
+
+// pluginSchemaValues maps each keyword whose value has one type to the check of that type, as the meta-schemas
+// of JSON Schema 2020-12 give it. A host may throw on another type, or read it its own way. A keyword it does
+// not list is an annotation, and holds any value that is no JSON object.
+//
+// A "pattern", as a name of "patternProperties", is a string this check does not compile. Go compiles RE2,
+// where a host compiles ECMAScript: this check would refuse "(?<=a)b", which every host takes. The kit
+// compiles both with the engine of the hosts.
+var pluginSchemaValues = map[string]func(value any) bool{
+	"type": isPluginSchemaType,
+	"enum": isJSON[[]any], "examples": isJSON[[]any],
+
+	"multipleOf": isJSONPositive,
+
+	"maximum": isJSON[float64], "exclusiveMaximum": isJSON[float64],
+	"minimum": isJSON[float64], "exclusiveMinimum": isJSON[float64],
+
+	"maxLength": isJSONCount, "minLength": isJSONCount,
+	"maxItems": isJSONCount, "minItems": isJSONCount,
+	"maxContains": isJSONCount, "minContains": isJSONCount,
+	"maxProperties": isJSONCount, "minProperties": isJSONCount,
+
+	"uniqueItems": isJSON[bool], "deprecated": isJSON[bool], "readOnly": isJSON[bool], "writeOnly": isJSON[bool],
+
+	"required":          isJSONUniqueStrings,
+	"dependentRequired": isPluginDependentRequired,
+
+	"pattern": isJSON[string], "title": isJSON[string], "description": isJSON[string], "$comment": isJSON[string],
+	"contentEncoding": isJSON[string], "contentMediaType": isJSON[string],
+}
+
+// pluginSchemaNames maps the keywords that name a subschema to the pattern their value follows. A subschema
+// that uses one holds it as a string its pattern matches.
+var pluginSchemaNames = map[string]*regexp.Regexp{
+	// "#", then only the characters a URI fragment holds without percent-encoding (RFC 3986, section 3.5).
+	// Readers disagree on an encoded character: one decodes "%2F" into the slash that splits a JSON Pointer,
+	// another keeps it inside a token. Without "%", each of them reads the same text.
+	"$ref": regexp.MustCompile(`^#[A-Za-z0-9._~!$&'()*+,;=:@/?-]*$`),
+	// The grammar of an anchor (JSON Schema 2020-12, Core, section 8.2.2).
+	"$anchor": regexp.MustCompile(`^[A-Za-z_][-A-Za-z0-9._]*$`),
+}
+
+// validatePluginSchema reports whether a JSON document is a schema every host of a plugin reads alike: a JSON
+// object whose subschemas use no keyword of [pluginSchemaRefused], hold their own subschemas in the shape
+// JSON Schema 2020-12 gives each keyword and no other JSON object but data, hold each keyword of
+// [pluginSchemaValues] with a value of its type, each have an "$anchor" of their own or none, and reference
+// the schema or one of its subschemas alone, as [pluginReferenceResolves] tells. The package registers it as
+// the "pluginschema" struct tag.
+//
+// It reads the subschemas by keyword, so a property named after a keyword, or the content of a default, is
+// never read as a schema. No "$ref" names either: a host would read as a schema what this check skipped. It
+// does not compile the schema: this validator reads a pattern as RE2, where a host reads it as ECMAScript.
+func validatePluginSchema(fl validator.FieldLevel) bool {
+	var schema map[string]any
+
+	err := json.Unmarshal(fl.Field().Bytes(), &schema)
+	if err != nil || schema == nil {
+		return false
+	}
+
+	if dialect, declared := schema["$schema"]; declared && dialect != pluginSchemaDialect {
+		return false
+	}
+
+	// The root may declare its dialect and name itself: every "$ref" of the schema resolves against that one
+	// base.
+	delete(schema, "$schema")
+	delete(schema, "$id")
+	delete(schema, "id")
+
+	var (
+		refs     []string
+		anchored int
+	)
+
+	anchors := map[string]struct{}{}
+
+	// The depth of a schema comes from the request, so what its keywords hold waits on a stack, with no
+	// recursion.
+	pending := []any{schema}
+
+	for len(pending) > 0 {
+		held := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+
+		// A boolean subschema holds no keyword.
+		if _, isBoolean := held.(bool); isBoolean {
+			continue
+		}
+
+		subschema, isObject := held.(map[string]any)
+		if !isObject || !pluginSubschemaAllowed(subschema) {
+			return false
+		}
+
+		if ref, ok := subschema["$ref"].(string); ok {
+			refs = append(refs, ref)
+		}
+
+		if anchor, ok := subschema["$anchor"].(string); ok {
+			anchored++
+			anchors[anchor] = struct{}{}
+		}
+
+		pending = appendPluginSubschemas(pending, subschema)
+	}
+
+	// JSON Schema leaves an anchor two subschemas share undefined: a host may follow it to either.
+	if anchored != len(anchors) {
+		return false
+	}
+
+	// A "$ref" may name an anchor read after it, so the references wait for the end of the walk.
+	for _, ref := range refs {
+		if !pluginReferenceResolves(schema, anchors, ref) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// pluginSubschemaAllowed reports whether one subschema of a plugin's schema, its own subschemas aside, keeps
+// to what [validatePluginSchema] allows. Its "$ref" and its "$anchor" follow [pluginSchemaNames], and
+// [pluginReferenceResolves] checks what the "$ref" names.
+func pluginSubschemaAllowed(subschema map[string]any) bool {
+	for keyword, pattern := range pluginSchemaNames {
+		value, used := subschema[keyword]
+		if !used {
+			continue
+		}
+
+		name, isString := value.(string)
+		if !isString || !pattern.MatchString(name) {
+			return false
+		}
+	}
+
+	for _, keyword := range pluginSchemaRefused {
+		if _, ok := subschema[keyword]; ok {
+			return false
+		}
+	}
+
+	return pluginSubschemaShaped(subschema)
+}
+
+// pluginSubschemaShaped reports whether the keywords of one subschema hold the shapes [validatePluginSchema]
+// allows: a JSON object under a keyword of [pluginSchemaObjectKeywords] alone, a value of its type under a
+// keyword of [pluginSchemaValues], and several subschemas as a list of one at least, or by name.
+// [validatePluginSchema] reads each of those subschemas in its turn.
+func pluginSubschemaShaped(subschema map[string]any) bool {
+	for keyword, value := range subschema {
+		if _, isObject := value.(map[string]any); isObject && !slices.Contains(pluginSchemaObjectKeywords, keyword) {
+			return false
+		}
+
+		if holds, typed := pluginSchemaValues[keyword]; typed && !holds(value) {
+			return false
+		}
+	}
+
+	for _, keyword := range pluginSchemaListKeywords {
+		subschemas, _ := subschema[keyword].([]any)
+		if _, used := subschema[keyword]; used && len(subschemas) == 0 {
+			return false
+		}
+	}
+
+	for _, keyword := range pluginSchemaMapKeywords {
+		_, isObject := subschema[keyword].(map[string]any)
+		if _, used := subschema[keyword]; used && !isObject {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isJSON reports whether a decoded JSON value has the Go type T: a string, a bool, a float64 for a number, or
+// a []any for an array.
+func isJSON[T any](value any) bool {
+	_, isT := value.(T)
+
+	return isT
+}
+
+// isJSONPositive reports whether a decoded JSON value is a number above zero.
+func isJSONPositive(value any) bool {
+	number, isNumber := value.(float64)
+
+	return isNumber && number > 0
+}
+
+// isJSONCount reports whether a decoded JSON value is a non-negative integer, as JSON Schema 2020-12 defines
+// one: a number without a fractional part, so 1.0 is one.
+func isJSONCount(value any) bool {
+	number, isNumber := value.(float64)
+
+	return isNumber && number >= 0 && number == math.Trunc(number)
+}
+
+// isJSONUniqueStrings reports whether a decoded JSON value is an array of strings that holds none twice.
+func isJSONUniqueStrings(value any) bool {
+	list, isList := value.([]any)
+	seen := make(map[string]struct{}, len(list))
+
+	for _, item := range list {
+		text, isString := item.(string)
+		if _, twice := seen[text]; !isString || twice {
+			return false
+		}
+
+		seen[text] = struct{}{}
+	}
+
+	return isList
+}
+
+// isPluginSchemaType reports whether a decoded JSON value is what "type" takes: a name of [pluginSchemaTypes],
+// or an array of one at least that holds none twice.
+func isPluginSchemaType(value any) bool {
+	names, isList := value.([]any)
+	if !isList {
+		names = []any{value}
+	}
+
+	for _, name := range names {
+		if text, _ := name.(string); !slices.Contains(pluginSchemaTypes, text) {
+			return false
+		}
+	}
+
+	return len(names) > 0 && isJSONUniqueStrings(names)
+}
+
+// isPluginDependentRequired reports whether a decoded JSON value is what "dependentRequired" takes: an object
+// that maps each name to an array of names that holds none twice.
+func isPluginDependentRequired(value any) bool {
+	required, isObject := value.(map[string]any)
+
+	for _, names := range required {
+		if !isJSONUniqueStrings(names) {
+			return false
+		}
+	}
+
+	return isObject
+}
+
+// jsonPointerPattern matches a JSON Pointer (RFC 6901): tokens that each follow a slash, or nothing.
+var jsonPointerPattern = regexp.MustCompile(`^(/([^/~]|~[01])*)*$`)
+
+// jsonPointerEscapes turns the two escapes of a JSON Pointer token back into the characters they stand for
+// (RFC 6901, section 4).
+var jsonPointerEscapes = strings.NewReplacer("~1", "/", "~0", "~")
+
+// pluginReferenceResolves reports whether a "$ref" [pluginSchemaNames] matches names the schema of a plugin or
+// one of its subschemas. After the "#", a JSON Pointer names the subschema it leads to (RFC 6901, section 6),
+// and the empty one the schema. Any other text names the subschema that declares it as its "$anchor", which
+// anchors lists. The text holds no percent-encoding, so there is nothing to decode.
+func pluginReferenceResolves(schema map[string]any, anchors map[string]struct{}, ref string) bool {
+	fragment := strings.TrimPrefix(ref, "#")
+
+	if jsonPointerPattern.MatchString(fragment) {
+		return pluginSubschemaAt(schema, fragment)
+	}
+
+	_, isAnchor := anchors[fragment]
+
+	return isAnchor
+}
+
+// pluginSubschemasByName is the value of a keyword of [pluginSchemaMapKeywords]. A subschema is a JSON object
+// too, so the type tells them apart: a JSON Pointer steps through the names to reach a subschema, and names
+// none when it stops on them.
+type pluginSubschemasByName map[string]any
+
+// pluginSubschemaAt reports whether a JSON Pointer leads from the schema of a plugin to one of its subschemas,
+// or is empty and names the schema. [validatePluginSchema] calls it once its walk has held each keyword to
+// its shape, so a list on the way is the value of a keyword of [pluginSchemaListKeywords].
+//
+// It follows the pointer through the schema from the root, and keeps no pointer for each subschema: a schema
+// nested 10000 deep under additionalProperties weighs 250 KB, and the pointers of its subschemas 1 GB.
+func pluginSubschemaAt(schema map[string]any, pointer string) bool {
+	if pointer == "" {
+		return true
+	}
+
+	var held any = schema
+
+	for token := range strings.SplitSeq(pointer[len("/"):], "/") {
+		held = pluginSubschemaStep(held, jsonPointerEscapes.Replace(token))
+	}
+
+	switch held.(type) {
+	case map[string]any, bool:
+		return true
+	default:
+		return false
+	}
+}
+
+// pluginSubschemaStep follows one token of a JSON Pointer from held: a subschema, or the subschemas of one of
+// its keywords. It returns what the token names there, and nil when that is nothing [appendPluginSubschemas]
+// appends: the pointer then leads to no subschema.
+func pluginSubschemaStep(held any, token string) any {
+	switch held := held.(type) {
+	case pluginSubschemasByName:
+		return held[token]
+	case []any:
+		// An index has one spelling: no sign, and no leading zero (RFC 6901, section 4).
+		index, err := strconv.ParseUint(token, decimal, 0)
+		if err != nil || index >= uint64(len(held)) || strconv.FormatUint(index, decimal) != token {
+			return nil
+		}
+
+		return held[index]
+	case map[string]any:
+		return pluginKeywordSubschemas(held, token)
+	default:
+		// A boolean subschema holds no keyword, and no other value is a subschema.
+		return nil
+	}
+}
+
+// pluginKeywordSubschemas returns what a keyword of a subschema holds: one subschema, or several by name or
+// in a list. It returns nil for a keyword that holds no subschema.
+func pluginKeywordSubschemas(subschema map[string]any, keyword string) any {
+	value := subschema[keyword]
+
+	switch {
+	case slices.Contains(pluginSchemaMapKeywords, keyword):
+		named, _ := value.(map[string]any)
+
+		return pluginSubschemasByName(named)
+	case slices.Contains(pluginSchemaKeywords, keyword), slices.Contains(pluginSchemaListKeywords, keyword):
+		return value
+	default:
+		return nil
+	}
+}
+
+// appendPluginSubschemas appends to pending what a schema holds under its own keywords: one value, each
+// item of a list, or each value of the names. [validatePluginSchema] refuses any of them that is no subschema
+// once it reads it.
+func appendPluginSubschemas(pending []any, schema map[string]any) []any {
+	for _, keyword := range pluginSchemaKeywords {
+		if subschema, used := schema[keyword]; used {
+			pending = append(pending, subschema)
+		}
+	}
+
+	for _, keyword := range pluginSchemaListKeywords {
+		subschemas, _ := schema[keyword].([]any)
+		pending = append(pending, subschemas...)
+	}
+
+	for _, keyword := range pluginSchemaMapKeywords {
+		subschemas, _ := schema[keyword].(map[string]any)
+		pending = slices.AppendSeq(pending, maps.Values(subschemas))
+	}
+
+	return pending
+}
+
+// pluginExportNamePattern matches the name of an export. A link addresses an item as "<export>/<id>", so a
+// name holds no slash.
+var pluginExportNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// pluginExportSelectPattern matches the path to the items of an export in the content: "$", then member
+// names and "[*]", a subset of JSONPath (RFC 9535).
+var pluginExportSelectPattern = regexp.MustCompile(`^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$`)
+
+// pluginExportMembers maps each member of an export, one named list of linkable items, to the pattern its
+// value follows. An export holds every one of them as a string, and no other member.
+var pluginExportMembers = map[string]*regexp.Regexp{
+	// The translation key of the export's display name, which follows no pattern.
+	"name": nil,
+	// The path to the exported items.
+	"select": pluginExportSelectPattern,
+	// The JSON Pointer to the identifier inside each item.
+	"id": jsonPointerPattern,
+	// The JSON Pointer to the label inside each item.
+	"label": jsonPointerPattern,
+}
+
+// validatePluginExports reports whether a JSON document holds the exports of a plugin, the lists of linkable
+// items an instance exposes: a JSON object that maps each name [pluginExportNamePattern] matches to an export
+// [pluginExportAllowed] accepts. The package registers it as the "pluginexports" struct tag.
+func validatePluginExports(fl validator.FieldLevel) bool {
+	var exports map[string]any
+
+	err := json.Unmarshal(fl.Field().Bytes(), &exports)
+	if err != nil || exports == nil {
+		return false
+	}
+
+	for name, export := range exports {
+		if !pluginExportNamePattern.MatchString(name) || !pluginExportAllowed(export) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// pluginExportAllowed reports whether a JSON value is one export of a plugin: an object that holds each of
+// [pluginExportMembers] as a string its pattern matches, and no other member.
+func pluginExportAllowed(value any) bool {
+	export, ok := value.(map[string]any)
+	if !ok || len(export) != len(pluginExportMembers) {
+		return false
+	}
+
+	for member, pattern := range pluginExportMembers {
+		text, isString := export[member].(string)
+		if !isString || (pattern != nil && !pattern.MatchString(text)) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// validatePluginLanguage reports whether a string is the BCP 47 tag of a language in its canonical spelling, as
+// "fr-FR" is. The registry keys a translation by the text of its language, so each language has one spelling
+// there: neither "FR", nor "fr_fr", nor "iw", which the tag "he" replaced. The package registers it as the
+// "pluginlanguage" struct tag.
+func validatePluginLanguage(fl validator.FieldLevel) bool {
+	text := fl.Field().String()
+
+	tag, err := language.Parse(text)
+
+	return err == nil && tag.String() == text
+}
+
+// validatePluginEnglish reports whether the translations of a plugin, a map by language, hold
+// [PluginLanguageEnglish]. The package registers it as the "pluginenglish" struct tag.
+func validatePluginEnglish(fl validator.FieldLevel) bool {
+	return fl.Field().MapIndex(reflect.ValueOf(PluginLanguageEnglish)).IsValid()
+}
+
+// validateJSONObject reports whether a JSON document is an object. The package registers it as the
+// "jsonobject" struct tag.
+func validateJSONObject(fl validator.FieldLevel) bool {
+	var object map[string]json.RawMessage
+
+	err := json.Unmarshal(fl.Field().Bytes(), &object)
+
+	return err == nil && object != nil
+}
+
+// validateNoNul reports whether a text holds no NUL character, which PostgreSQL stores in no text. The package
+// registers it as the "nonul" struct tag, the rule a document breaks for the same character.
+func validateNoNul(fl validator.FieldLevel) bool {
+	return !strings.ContainsRune(fl.Field().String(), 0)
+}
+
 // The rules a [FieldError] names, beside the tags of the validator.
 const (
 	// ruleMax refuses a list that holds more items, or a text more characters, than its cap.
@@ -106,10 +608,17 @@ const (
 	ruleNoNul = "nonul"
 	// ruleNoLoneSurrogate refuses a document whose strings hold one half of a surrogate pair without the other.
 	ruleNoLoneSurrogate = "nolonesurrogate"
+	// ruleUnique refuses an item of a list that names what an earlier item names.
+	ruleUnique = "unique"
+	// rulePluginPublished refuses a version of a plugin the registry does not hold.
+	rulePluginPublished = "pluginpublished"
+	// rulePluginProof refuses a proof that does not vouch for its version.
+	rulePluginProof = "pluginproof"
 )
 
-// FieldError is returned when a field of a request breaks a rule the validator's tags cannot hold: a cap the
-// configuration sets, or a check over a whole document. It wraps [ErrInvalidRequest].
+// FieldError is returned when a field of a request breaks a rule the validator's tags cannot hold, such as a
+// cap the configuration sets, a check over a whole document, or a check against what the registry holds. It
+// wraps [ErrInvalidRequest].
 type FieldError struct {
 	// Path locates the field in the request, in lower camel case, as "instances[2].content" does.
 	Path string
@@ -180,7 +689,7 @@ func readEscape(text []byte) (int, string) {
 // numbers PostgreSQL would store. Every number an IEEE 754 double holds passes.
 const documentDigitsMax = 16383
 
-// decimal is the base a JSON number is written in.
+// decimal is the base JSON writes a number in, and a JSON Pointer an index.
 const decimal = 10
 
 // readNumber reads the number text starts with. It returns how many bytes the number spans, how many digits
@@ -292,14 +801,20 @@ func checkDocument(path string, document json.RawMessage, bytesMax, depthMax int
 
 func init() {
 	validations := map[string]validator.Func{
-		"notblank":      validators.NotBlank,
-		"language":      inSet(ProjectLanguages),
-		"projectlabel":  validateProjectLabel,
-		"projecttag":    validateProjectTag,
-		"logochecksum":  validateLogoChecksum,
-		"instant":       validateInstant,
-		"pluginversion": validatePluginVersion,
-		"pluginmodule":  inSet([]PluginModuleKind{PluginModuleUI, PluginModuleMigration}),
+		"notblank":       validators.NotBlank,
+		"language":       inSet(ProjectLanguages),
+		"projectlabel":   validateProjectLabel,
+		"projecttag":     validateProjectTag,
+		"logochecksum":   validateLogoChecksum,
+		"instant":        validateInstant,
+		"pluginversion":  validatePluginVersion,
+		"pluginmodule":   inSet([]PluginModuleKind{PluginModuleUI, PluginModuleMigration}),
+		"pluginschema":   validatePluginSchema,
+		"pluginexports":  validatePluginExports,
+		"pluginenglish":  validatePluginEnglish,
+		"pluginlanguage": validatePluginLanguage,
+		"jsonobject":     validateJSONObject,
+		ruleNoNul:        validateNoNul,
 	}
 
 	for tag, fn := range validations {
