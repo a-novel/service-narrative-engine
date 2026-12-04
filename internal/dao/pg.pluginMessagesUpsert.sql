@@ -1,0 +1,37 @@
+-- Each language of the request is stored whole, in place of the row the version held for it. A language the
+-- request leaves out keeps its row. The proof of a version covers its modules alone, so it stays valid under new
+-- translations, and the schema, the exports and the modules of the version stay as they were published.
+INSERT INTO
+  plugin_messages (
+    plugin,
+    major,
+    minor,
+    patch,
+    prerelease,
+    language,
+    title,
+    description,
+    messages
+  )
+SELECT
+  ?0,
+  ?1,
+  ?2,
+  ?3,
+  ?4,
+  data.language,
+  data.title,
+  data.description,
+  data.messages::jsonb
+FROM
+  unnest(
+    ARRAY[?5]::text[],
+    ARRAY[?6]::text[],
+    ARRAY[?7]::text[],
+    ARRAY[?8]::text[]
+  ) AS data (language, title, description, messages)
+ON CONFLICT (plugin, major, minor, patch, prerelease, language) DO UPDATE
+SET
+  title = EXCLUDED.title,
+  description = EXCLUDED.description,
+  messages = EXCLUDED.messages;
