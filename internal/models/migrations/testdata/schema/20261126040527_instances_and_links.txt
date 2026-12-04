@@ -1,4 +1,4 @@
-migration-history	sha256:790395d375b5e8b3f41f5c56c8c25d23299960b0236eda165c92d297d7e85ea8
+migration-history	sha256:70ef5e4322da74b5c76fa0dd779b9f46171d13179acf150f274e07ea11ce0425
 column	instances.bytes	bigint DEFAULT (((octet_length(plugin) + octet_length(version)) + octet_length(name)) + octet_length((content)::text)) GENERATED s
 column	instances.content	jsonb NOT NULL
 column	instances.created_at	timestamp with time zone NOT NULL

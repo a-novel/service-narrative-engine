@@ -1,5 +1,6 @@
--- Versions published in the same second follow by their key, so the order is total and two pages never share a
--- version. The checksums are stored, so the read loads no module.
+-- Versions published in the same second follow by their key, so the order is total. Nothing deletes a version,
+-- so one published during a sweep can make the next page repeat a version, never skip one. The checksums are
+-- stored, so the read loads no module.
 SELECT
   plugin,
   major,
