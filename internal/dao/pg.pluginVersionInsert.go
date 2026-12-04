@@ -22,7 +22,7 @@ var pluginVersionInsertQuery string
 // version.
 var ErrPluginVersionExists = errors.New("plugin version exists")
 
-// PluginVersionInsertLanguage holds the translations of a [PluginVersionInsertRequest] in one language.
+// PluginVersionInsertLanguage holds the translations of one plugin version in one language.
 type PluginVersionInsertLanguage struct {
 	// Language is the language of the translations, as a BCP 47 tag.
 	Language string

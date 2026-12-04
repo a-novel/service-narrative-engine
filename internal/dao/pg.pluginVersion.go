@@ -19,7 +19,8 @@ type PluginVersionKey struct {
 	Prerelease string `bun:"prerelease,pk"`
 }
 
-// PluginVersion is one published version of a plugin. The registry never updates or deletes one.
+// PluginVersion is one published version of a plugin. The registry never deletes one, and never changes its
+// schema, its exports or its modules.
 type PluginVersion struct {
 	bun.BaseModel `bun:"table:plugin_versions,alias:plugin_versions"`
 
@@ -39,6 +40,24 @@ type PluginVersion struct {
 	// published without a key.
 	Proof *string `bun:"proof"`
 	// APIKeyID is the ID of the API key that signed Proof. Nil when Proof is.
+	APIKeyID *string `bun:"api_key_id"`
+
+	PublishedAt time.Time `bun:"published_at"`
+}
+
+// PluginVersionChecksums names one version of a plugin with what its proof vouches for: the checksums of its
+// modules.
+type PluginVersionChecksums struct {
+	PluginVersionKey
+
+	// UIChecksum is the SHA-256 of the UI module in lowercase hex.
+	UIChecksum string `bun:"ui_checksum"`
+	// MigrationChecksum is the SHA-256 of the migration module in lowercase hex. Nil when the version ships
+	// none.
+	MigrationChecksum *string `bun:"migration_checksum"`
+
+	// APIKeyID is the ID of the API key that signed the proof of the version. Nil for a version published
+	// without a key.
 	APIKeyID *string `bun:"api_key_id"`
 
 	PublishedAt time.Time `bun:"published_at"`

@@ -1,4 +1,4 @@
-migration-history	sha256:a85b80a76ca5ca01b34adf273189248fdc9ce8709eed3225042184123b4c1970
+migration-history	sha256:692c30664057315a8663b07363289d5ffb17158d28323bccc5f67e525a56d2a0
 column	plugin_messages.bytes	bigint DEFAULT ((octet_length(title) + octet_length(description)) + octet_length((messages)::text)) GENERATED s
 column	plugin_messages.description	text NOT NULL
 column	plugin_messages.language	text NOT NULL

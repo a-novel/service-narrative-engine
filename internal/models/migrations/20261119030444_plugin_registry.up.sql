@@ -1,6 +1,7 @@
 -- The registry of published plugin versions. A version is one row of plugin_versions, with one row of
--- plugin_messages per language it is translated in. Rows are insert-only: no route updates or deletes a version, so
--- a project that pins one loads the same manifest and the same modules for good.
+-- plugin_messages per language it is translated in. No route deletes a version or changes its schema, its exports
+-- or its modules, so a project that pins one loads the same modules for good. Its translations and its proof may
+-- be replaced.
 --
 -- A version is three integers and a prerelease, so each version question is one statement on the primary key: one
 -- version, the latest release of each plugin, and the releases after a given one. Text would sort 1.10.0 before

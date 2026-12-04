@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -247,6 +248,36 @@ func pluginFixtures() fixtures {
 	}
 }
 
+// version returns the fixture version with this key.
+func (data fixtures) version(key dao.PluginVersionKey) *dao.PluginVersion {
+	index := slices.IndexFunc(data.pluginVersions, func(version *dao.PluginVersion) bool {
+		return version.PluginVersionKey == key
+	})
+
+	return data.pluginVersions[index]
+}
+
+// checksums returns what a read of the checksums returns for the fixture versions with these keys, in the order
+// of the keys.
+func (data fixtures) checksums(keys ...dao.PluginVersionKey) []*dao.PluginVersionChecksums {
+	found := make([]*dao.PluginVersionChecksums, len(keys))
+
+	for i, key := range keys {
+		version := data.version(key)
+
+		found[i] = &dao.PluginVersionChecksums{
+			PluginVersionKey: key, UIChecksum: pluginChecksum(version.UI), APIKeyID: version.APIKeyID,
+			PublishedAt: version.PublishedAt,
+		}
+
+		if version.Migration != nil {
+			found[i].MigrationChecksum = new(pluginChecksum(version.Migration))
+		}
+	}
+
+	return found
+}
+
 // pluginUI returns the UI module the fixtures give a version, which names it.
 func pluginUI(key dao.PluginVersionKey) []byte {
 	return fmt.Appendf(nil, "export default %q;", fmt.Sprint("ui ", key))
@@ -332,6 +363,22 @@ func insertFixtures(ctx context.Context, t *testing.T, data fixtures) {
 		_, err = db.NewInsert().Model(&data.pluginMessages).Returning("NULL").Exec(ctx)
 		require.NoError(t, err)
 	}
+}
+
+// listRegistry reads every version of the registry and every translation, in no particular order.
+func listRegistry(ctx context.Context, t *testing.T) ([]*dao.PluginVersion, []*dao.PluginMessages) {
+	t.Helper()
+
+	db, err := postgres.GetContext(ctx)
+	require.NoError(t, err)
+
+	versions := []*dao.PluginVersion{}
+	require.NoError(t, db.NewSelect().Model(&versions).Scan(ctx))
+
+	messages := []*dao.PluginMessages{}
+	require.NoError(t, db.NewSelect().Model(&messages).Scan(ctx))
+
+	return versions, messages
 }
 
 // projectLogo reads the logo of the test project, nil when it holds none.

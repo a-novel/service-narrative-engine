@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/a-novel-kit/golib/postgres"
 	"github.com/a-novel-kit/golib/postgres/postgrestest"
 
 	"github.com/a-novel/service-narrative-engine/v2/internal/config/configtest"
@@ -161,20 +160,4 @@ func TestPgPluginVersionInsert(t *testing.T) {
 			require.Empty(t, messages)
 		})
 	})
-}
-
-// listRegistry reads every version of the registry and every translation, in no particular order.
-func listRegistry(ctx context.Context, t *testing.T) ([]*dao.PluginVersion, []*dao.PluginMessages) {
-	t.Helper()
-
-	db, err := postgres.GetContext(ctx)
-	require.NoError(t, err)
-
-	versions := []*dao.PluginVersion{}
-	require.NoError(t, db.NewSelect().Model(&versions).Scan(ctx))
-
-	messages := []*dao.PluginMessages{}
-	require.NoError(t, db.NewSelect().Model(&messages).Scan(ctx))
-
-	return versions, messages
 }
