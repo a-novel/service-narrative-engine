@@ -1,5 +1,5 @@
 # Assemble signed Wolfi packages with a versioned upstream builder.
-FROM docker.io/library/alpine:3.24.4 AS packages
+FROM docker.io/library/alpine:3.25.0 AS packages
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # curl and jq serve this stage alone and never reach the image, so their versions can't change it.
 # hadolint ignore=DL3018
@@ -7,8 +7,8 @@ RUN apk add --no-cache curl jq
 # One pinned checksum list verifies the apko release archive of every architecture. GitHub's release
 # downloads answer 5xx now and then, so each download retries; the checksums still decide what is used.
 ARG TARGETARCH
-ARG APKO_VERSION=1.5.3
-ARG APKO_CHECKSUMS_SHA256=8d23c16a75617b00295906f7aaa6f8f2e89a7c36eb3f16b504b1325350e1e274
+ARG APKO_VERSION=1.5.7
+ARG APKO_CHECKSUMS_SHA256=8d7fea5872b39b5bcd433705e94199e9f18a739633ee17aedc88acb3f1ea6870
 WORKDIR /tmp
 RUN archive="apko_${APKO_VERSION}_linux_${TARGETARCH}" \
     && curl -fsSL --retry 5 --retry-all-errors \
