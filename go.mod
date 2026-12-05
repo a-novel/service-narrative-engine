@@ -6,7 +6,7 @@ require (
 	github.com/a-novel-kit/golib v0.68.0
 	github.com/a-novel/service-authentication/v2 v2.29.0
 	github.com/a-novel/service-genai v0.13.0
-	github.com/a-novel/service-json-keys/v2 v2.18.0
+	github.com/a-novel/service-json-keys/v2 v2.19.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/goccy/go-yaml v1.19.2
