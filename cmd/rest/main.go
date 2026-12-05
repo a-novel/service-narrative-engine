@@ -66,6 +66,12 @@ func main() {
 // rate limits for verified callers alone. The liveness route stays open to the kubelet. The gate
 // refuses an empty issuer unless cfg opts a local stack out, so the server never starts open by
 // mistake.
+//
+// The routes a publisher calls take no user's session: the writes of the plugin registry, and the
+// list of its checksums. Their caller signs each request with a system API key, which the route
+// verifies through JSON Keys. They refuse a request without a token, unless cfg opts a local stack
+// out of service tokens. The route that signs versions again refuses it on every stack: a proof is
+// stored with the ID of the key of the request.
 func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Handler, error) {
 	withServiceToken, err := httpf.ServiceTokenGate(
 		cfg.ServiceToken, httpf.NewPoolClient(httpf.PoolOptions{}), cfg.Logger, cfg.Rest.Liveness,
@@ -80,6 +86,19 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	}
 
 	withAuth := serviceauthentication.NewAuthHandler(claimsVerifier, cfg.Permissions, cfg.Logger)
+
+	pluginPublisher, err := servicejsonkeys.NewAPIKeyVerifier(
+		jsonKeysClient, servicejsonkeys.APIKeyPurposePublishNarrativeEnginePlugin,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("plugin publisher verifier: %w", err)
+	}
+
+	withPluginPublisher := servicejsonkeys.NewAPIKeyGate(
+		pluginPublisher, servicejsonkeys.APIKeyGateConfig{TokenOptional: cfg.ServiceToken.IssuerOptional}, cfg.Logger,
+	)
+	// A stack that opts out of service tokens still signs versions again with a key.
+	withPluginSigner := servicejsonkeys.NewAPIKeyGate(pluginPublisher, servicejsonkeys.APIKeyGateConfig{}, cfg.Logger)
 
 	// =================================================================================================================
 	// DAO
@@ -115,6 +134,11 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	daoPluginModuleSelect := dao.NewPgPluginModuleSelect()
 	daoPluginMessagesSelect := dao.NewPgPluginMessagesSelect()
 	daoPluginVersionList := dao.NewPgPluginVersionList()
+	daoPluginVersionInsert := dao.NewPgPluginVersionInsert()
+	daoPluginMessagesUpsert := dao.NewPgPluginMessagesUpsert()
+	daoPluginVersionChecksumsSelect := dao.NewPgPluginVersionChecksumsSelect()
+	daoPluginVersionChecksumsList := dao.NewPgPluginVersionChecksumsList()
+	daoPluginVersionProofsUpdate := dao.NewPgPluginVersionProofsUpdate()
 	transactor := postgres.NewTransactor(nil)
 
 	// =================================================================================================================
@@ -152,6 +176,12 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	servicePluginModuleGet := core.NewPluginModuleGet(daoPluginModuleSelect)
 	servicePluginMessagesGet := core.NewPluginMessagesGet(daoPluginMessagesSelect)
 	servicePluginVersionList := core.NewPluginVersionList(daoPluginVersionList)
+	servicePluginVersionPublish := core.NewPluginVersionPublish(daoPluginVersionInsert, pluginPublisher)
+	servicePluginMessagesUpdate := core.NewPluginMessagesUpdate(daoPluginMessagesUpsert)
+	servicePluginVersionChecksumsList := core.NewPluginVersionChecksumsList(daoPluginVersionChecksumsList)
+	servicePluginVersionProofsUpdate := core.NewPluginVersionProofsUpdate(
+		daoPluginVersionChecksumsSelect, daoPluginVersionProofsUpdate, pluginPublisher,
+	)
 
 	// =================================================================================================================
 	// HANDLERS
@@ -186,6 +216,14 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	)
 	handlerPluginMessagesGet := handlers.NewRestPluginMessagesGet(servicePluginMessagesGet, cfg.Logger)
 	handlerPluginVersionList := handlers.NewRestPluginVersionList(servicePluginVersionList, cfg.Logger)
+	handlerPluginVersionPublish := handlers.NewRestPluginVersionPublish(servicePluginVersionPublish, cfg.Logger)
+	handlerPluginMessagesUpdate := handlers.NewRestPluginMessagesUpdate(servicePluginMessagesUpdate, cfg.Logger)
+	handlerPluginVersionChecksumsList := handlers.NewRestPluginVersionChecksumsList(
+		servicePluginVersionChecksumsList, cfg.Logger,
+	)
+	handlerPluginVersionProofsUpdate := handlers.NewRestPluginVersionProofsUpdate(
+		servicePluginVersionProofsUpdate, cfg.Logger,
+	)
 
 	// =================================================================================================================
 	// ROUTER
@@ -235,6 +273,18 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 		withAuth(api, config.PermissionPluginRead).Get("/plugin/version/migration", handlerPluginMigrationGet.ServeHTTP)
 		withAuth(api, config.PermissionPluginRead).Get("/plugin/version/messages", handlerPluginMessagesGet.ServeHTTP)
 		withAuth(api, config.PermissionPluginRead).Get("/plugin/versions", handlerPluginVersionList.ServeHTTP)
+		// On each route a publisher calls, the gate comes first: the limit counts the requests of a key the
+		// gate verified.
+		item.With(withPluginPublisher, limit.PluginVersionWrite).
+			Post("/plugin/version", handlerPluginVersionPublish.ServeHTTP)
+		item.With(withPluginPublisher, limit.PluginMessagesWrite).
+			Put("/plugin/version/messages", handlerPluginMessagesUpdate.ServeHTTP)
+		item.With(withPluginSigner, limit.PluginProofsWrite).
+			Put("/plugin/versions/proofs", handlerPluginVersionProofsUpdate.ServeHTTP)
+		// The gate holds the body of a request in memory, and a read has none, so the list takes the lower
+		// of the two body limits.
+		item.With(withPluginPublisher, limit.PluginChecksumsRead).
+			Get("/plugin/versions/checksums", handlerPluginVersionChecksumsList.ServeHTTP)
 	})
 
 	return withServiceToken(router), nil

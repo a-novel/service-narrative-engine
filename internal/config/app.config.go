@@ -40,6 +40,22 @@ type Limits struct {
 	// its links, on top of the router's rate. Each route that writes one counts on a budget of its own. A
 	// write past it answers 429.
 	RateLimitDocumentWrite httpf.Rate
+	// RateLimitPluginVersionWriteBurst and RateLimitPluginVersionWrite cap the versions each API key
+	// publishes, within a short window and a long one, on top of the router's rate. Every request the key
+	// signed counts, whatever its answer. One past either window answers 429.
+	RateLimitPluginVersionWriteBurst httpf.Rate
+	RateLimitPluginVersionWrite      httpf.Rate
+	// RateLimitPluginMessagesWriteBurst and RateLimitPluginMessagesWrite cap the writes of translations each
+	// API key sends, counted as its publications are.
+	RateLimitPluginMessagesWriteBurst httpf.Rate
+	RateLimitPluginMessagesWrite      httpf.Rate
+	// RateLimitPluginProofsWriteBurst and RateLimitPluginProofsWrite cap the requests each API key sends to
+	// sign versions again, counted as its publications are.
+	RateLimitPluginProofsWriteBurst httpf.Rate
+	RateLimitPluginProofsWrite      httpf.Rate
+	// RateLimitPluginChecksumsRead caps the pages of checksums each API key reads, on top of the router's
+	// rate. One past it answers 429.
+	RateLimitPluginChecksumsRead httpf.Rate
 }
 
 // Caps bounds the documents a project stores: the content of its instances, and their links.

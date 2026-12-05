@@ -28,9 +28,9 @@ type RestPluginModuleGetRequest struct {
 //
 // The module is JavaScript, which X-Content-Type-Options keeps the browser from second-guessing. Its
 // checksum is its strong ETag (RFC 9110 section 8.8.3), and Last-Modified is when its version was published.
-// [http.ServeContent] then answers a matching conditional request with 304. A published version never
-// changes, so Cache-Control marks the module immutable (RFC 8246): a cache keeps it for a year without
-// asking again. The response answers a signed-in user, so only that user's own cache stores it.
+// [http.ServeContent] then answers a matching conditional request with 304. The modules of a published
+// version never change, so Cache-Control marks the module immutable (RFC 8246): a cache keeps it for a year
+// without asking again. The response answers a signed-in user, so only that user's own cache stores it.
 type RestPluginModuleGet struct {
 	service RestPluginModuleGetService
 	// module names the module the endpoint serves.

@@ -21,6 +21,14 @@ var AppPresetDefault = App{
 	Limits: Limits{
 		MaxItemRequestSize:     env.RestMaxItemRequestSize,
 		RateLimitDocumentWrite: env.RestRateLimitDocumentWrite,
+
+		RateLimitPluginVersionWriteBurst:  env.RestRateLimitPluginVersionWriteBurst,
+		RateLimitPluginVersionWrite:       env.RestRateLimitPluginVersionWrite,
+		RateLimitPluginMessagesWriteBurst: env.RestRateLimitPluginMessagesWriteBurst,
+		RateLimitPluginMessagesWrite:      env.RestRateLimitPluginMessagesWrite,
+		RateLimitPluginProofsWriteBurst:   env.RestRateLimitPluginProofsWriteBurst,
+		RateLimitPluginProofsWrite:        env.RestRateLimitPluginProofsWrite,
+		RateLimitPluginChecksumsRead:      env.RestRateLimitPluginChecksumsRead,
 	},
 	Caps: Caps{
 		ContentBytes:          env.MaxContentSize,
