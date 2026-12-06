@@ -58,6 +58,9 @@ var (
 	ErrPluginMessagesNotFound = dao.ErrPluginMessagesNotFound
 	// ErrPluginVersionExists is returned by [PluginVersionPublish] when the registry already holds the version.
 	ErrPluginVersionExists = dao.ErrPluginVersionExists
+	// ErrPluginMessagesStale is returned by [PluginMessagesUpdate] when a request token no newer than the one
+	// of the last write of the version's translations signed the write. The write changes nothing.
+	ErrPluginMessagesStale = errors.New("plugin messages written since the request was signed")
 )
 
 // ProjectOwnerDao checks that a user owns a project. A service that checks ownership without the project lock

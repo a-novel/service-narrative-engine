@@ -62,6 +62,10 @@ type PluginVersionPublishRequest struct {
 	// APIKeyID is the ID of the API key that authenticated the request. Empty for a request the route took
 	// without a key, as a local stack does. The route sets it, never the caller.
 	APIKeyID string
+	// IssuedAt is the "iat" of the request token, in whole seconds, which the version keeps as the last write
+	// of its translations: [PluginMessagesUpdate] refuses a write signed no later. Zero for a request the route
+	// took without a token. The route sets it, never the caller.
+	IssuedAt time.Time
 }
 
 // PluginVersionPublish adds one version of a plugin to the registry, whole: its manifest, its modules and its
@@ -121,6 +125,7 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 		Proof:            lo.EmptyableToPtr(request.Proof),
 		APIKeyID:         lo.EmptyableToPtr(request.APIKeyID),
 		Languages:        sortPluginTranslations(request.Languages),
+		IssuedAt:         lo.EmptyableToPtr(request.IssuedAt),
 		// The registry keeps whole seconds, and PostgreSQL rounds what it is given. A whole second already
 		// past keeps the publication, and the Last-Modified of its modules, from standing ahead of the
 		// clock (RFC 9110, section 8.8.2.1).

@@ -137,6 +137,7 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	daoPluginMessagesSelect := dao.NewPgPluginMessagesSelect()
 	daoPluginVersionList := dao.NewPgPluginVersionList()
 	daoPluginVersionInsert := dao.NewPgPluginVersionInsert()
+	daoPluginMessagesLock := dao.NewPgPluginMessagesLock()
 	daoPluginMessagesUpsert := dao.NewPgPluginMessagesUpsert()
 	daoPluginVersionChecksumsSelect := dao.NewPgPluginVersionChecksumsSelect()
 	daoPluginVersionChecksumsList := dao.NewPgPluginVersionChecksumsList()
@@ -179,7 +180,9 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 	servicePluginMessagesGet := core.NewPluginMessagesGet(daoPluginMessagesSelect)
 	servicePluginVersionList := core.NewPluginVersionList(daoPluginVersionList)
 	servicePluginVersionPublish := core.NewPluginVersionPublish(daoPluginVersionInsert, pluginPublisher)
-	servicePluginMessagesUpdate := core.NewPluginMessagesUpdate(daoPluginMessagesUpsert)
+	servicePluginMessagesUpdate := core.NewPluginMessagesUpdate(
+		daoPluginMessagesLock, daoPluginMessagesUpsert, transactor,
+	)
 	servicePluginVersionChecksumsList := core.NewPluginVersionChecksumsList(daoPluginVersionChecksumsList)
 	servicePluginVersionProofsUpdate := core.NewPluginVersionProofsUpdate(
 		daoPluginVersionChecksumsSelect, daoPluginVersionProofsUpdate, pluginPublisher,
