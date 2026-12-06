@@ -10,6 +10,7 @@ import { anonymousAccessToken } from "@a-novel/service-authentication-rest-test"
 import {
   PluginExportsSchema,
   type PluginVersionChecksums,
+  PluginVersionPublishLanguageSchema,
   type PluginVersionPublishRequest,
   pluginList,
   pluginManifestGet,
@@ -256,6 +257,15 @@ describe("PluginExportsSchema", () => {
       expect(PluginExportsSchema.safeParse(testCase.document).success).toBe(testCase.valid);
     });
   }
+});
+
+// The server refuses the same languages with `notblank`, and its own tests hold those cases.
+describe("PluginVersionPublishLanguageSchema", () => {
+  it("refuses a blank title and a blank description", () => {
+    expect(PluginVersionPublishLanguageSchema.safeParse(english).success).toBe(true);
+    expect(PluginVersionPublishLanguageSchema.safeParse({ ...english, title: "   " }).success).toBe(false);
+    expect(PluginVersionPublishLanguageSchema.safeParse({ ...english, description: " \t" }).success).toBe(false);
+  });
 });
 
 describe("pluginList", () => {

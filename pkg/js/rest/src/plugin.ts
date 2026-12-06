@@ -1,5 +1,5 @@
 import type { NarrativeEngineApi } from "./api";
-import { DateSchema } from "./schema";
+import { DateSchema, maxChars } from "./schema";
 
 import { z } from "zod";
 
@@ -155,9 +155,9 @@ export type PluginExports = z.infer<typeof PluginExportsSchema>;
 /** The translations of a version of a plugin in one language, as its publisher sends them. */
 export const PluginVersionPublishLanguageSchema = z.strictObject({
   /** The plugin's title, as the list of plugins shows it. Not blank. */
-  title: z.string().min(1).max(262144),
+  title: maxChars(262144).regex(/\S/),
   /** What the plugin does, as the list of plugins shows it. Not blank. */
-  description: z.string().min(1).max(262144),
+  description: maxChars(262144).regex(/\S/),
   /** The translations of the plugin's interface and of its schema, by key, in 256 KiB of JSON at most. */
   messages: z.record(z.string(), z.unknown()),
 });
@@ -459,8 +459,8 @@ export async function pluginVersionList(
  * Throws on HTTP 400 for a body that holds a member the registry does not know, which stores nothing, 401 for a
  * request the publisher's key did not sign, 409 for a version the registry holds, which stays as it is, and 422 for
  * a version that breaks a rule, whose problem names the field: `proof` for a proof that does not vouch for the
- * version, or that comes without a request token. Throws on 429 once the key publishes
- * faster than the server allows, 2 versions a minute and 5 in 15 minutes by default.
+ * version, or that comes without a request token. Throws on 429 once the key publishes faster than the server allows,
+ * 2 versions a minute and 5 in 15 minutes by default.
  */
 export async function pluginVersionPublish(
   api: NarrativeEngineApi,
@@ -529,7 +529,9 @@ export async function pluginVersionProofsUpdate(
 /**
  * Returns a page of every version of every plugin, prereleases too, oldest first, and their total. Each version
  * comes with the checksums of its modules, which its proof carries, and the ID of the key that signed that proof.
- * Raise `offset` by the versions received for the next page, while that stays below the total.
+ * Raise `offset` by the versions received for the next page, while that stays below the total. A version published
+ * during the read can make the next page repeat a version already received, never skip one, so key the versions
+ * received by plugin and version.
  *
  * `requestToken` is a token the publisher's key signed for an empty body, since a read sends none. A local stack
  * whose registry takes every request does without. Throws on HTTP 401 for a request the publisher's key did not

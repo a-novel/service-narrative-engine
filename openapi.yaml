@@ -1212,10 +1212,12 @@ paths:
       description: |
         Returns a page of every version of every plugin, prereleases too, oldest first: each with when it was
         published, the ID of the key that signed its proof, and the checksums of its modules. Versions
-        published in the same second follow by plugin name, then by version. The page comes with how many
-        versions the registry holds in all. The server filters nothing: a publisher that signs its versions
-        again chooses among them, and may leave its prereleases out. To read the next page, raise `offset` by
-        the versions received, while that stays below the total.
+        published in the same second keep one order from page to page. The page comes with how many versions
+        the registry holds in all. The server filters nothing: a publisher that signs its versions again
+        chooses among them, and may leave its prereleases out. To read the next page, raise `offset` by the
+        versions received, while that stays below the total. A version published during the read can make the
+        next page repeat a version already received, never skip one, so a client keys what it reads by plugin
+        and version.
 
         `uiChecksum` and `migrationChecksum` are the digests a proof carries, as `uiSHA256` and
         `migrationSHA256`, for `PUT /v1/plugin/versions/proofs` to store it.
