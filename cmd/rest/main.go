@@ -94,10 +94,12 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 		return nil, fmt.Errorf("plugin publisher verifier: %w", err)
 	}
 
+	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
 	withPluginPublisher := servicejsonkeys.NewAPIKeyGate(
 		pluginPublisher, servicejsonkeys.APIKeyGateConfig{TokenOptional: cfg.ServiceToken.IssuerOptional}, cfg.Logger,
 	)
 	// A stack that opts out of service tokens still signs versions again with a key.
+	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
 	withPluginSigner := servicejsonkeys.NewAPIKeyGate(pluginPublisher, servicejsonkeys.APIKeyGateConfig{}, cfg.Logger)
 
 	// =================================================================================================================
