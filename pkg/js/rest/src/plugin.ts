@@ -25,6 +25,14 @@ export const PluginNameSchema = z
 /** A checksum the registry computes: a SHA-256 in lowercase hex. */
 const PluginChecksumSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
+/**
+ * The proof of who published a version of a plugin: a compact JWT of type `proof+jwt`, signed by a system API key
+ * made for the purpose `publish-narrative-engine-plugin`. Its claims name the plugin and the version, and carry
+ * the SHA-256 of each module in lowercase hex: `plugin`, `version`, `uiSHA256`, and `migrationSHA256` when the
+ * version ships a migration.
+ */
+const PluginProofSchema = z.string().max(4096);
+
 /** A plugin of the registry, as its latest release describes it. */
 export const PluginSchema = z.object({
   name: PluginNameSchema,
@@ -65,6 +73,17 @@ export const PluginManifestSchema = z.object({
   schemaChecksum: PluginChecksumSchema,
   /** The checksum of the UI module's bytes. */
   uiChecksum: PluginChecksumSchema,
+  /**
+   * The proof the publisher's key signed for the version. A client verifies it before it uses the version: its
+   * signature against the key `apiKeyID` names, then its claims against the version and the modules it received.
+   * Absent for a version published without a key, as on a local stack.
+   */
+  proof: PluginProofSchema.optional(),
+  /**
+   * The ID of the API key that signed `proof`. A client reads the key from JSON Keys by that ID to verify the
+   * proof. Absent when `proof` is.
+   */
+  apiKeyID: z.string().optional(),
   publishedAt: DateSchema,
 });
 
@@ -104,6 +123,176 @@ export const PluginVersionPageSchema = z.object({
 
 /** The value {@link PluginVersionPageSchema} validates. */
 export type PluginVersionPage = z.infer<typeof PluginVersionPageSchema>;
+
+/** A JSON Pointer (RFC 6901) into an exported item. */
+const PluginPointerSchema = z.string().regex(/^(\/([^/~]|~[01])*)*$/);
+
+/** One named list of linkable items an instance of a plugin exposes. */
+export const PluginExportSchema = z.strictObject({
+  /** The key of the version's messages that names the export. */
+  name: z.string(),
+  /** The path to the exported items in the content: `$`, then member names and `[*]`, a subset of JSONPath (RFC 9535). */
+  select: z.string().regex(/^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$/),
+  /** The pointer to the identifier inside each item. */
+  id: PluginPointerSchema,
+  /** The pointer to the label inside each item. */
+  label: PluginPointerSchema,
+});
+
+/** The value {@link PluginExportSchema} validates. */
+export type PluginExport = z.infer<typeof PluginExportSchema>;
+
+/**
+ * The exports a version of a plugin publishes, by name. A link addresses an item as `<export>/<id>`, so a name
+ * holds no slash. It mirrors the check the server runs on a published version, and both agree on the shared test
+ * cases.
+ */
+export const PluginExportsSchema = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/), PluginExportSchema);
+
+/** The value {@link PluginExportsSchema} validates. */
+export type PluginExports = z.infer<typeof PluginExportsSchema>;
+
+/** The translations of a version of a plugin in one language, as its publisher sends them. */
+export const PluginVersionPublishLanguageSchema = z.strictObject({
+  /** The plugin's title, as the list of plugins shows it. Not blank. */
+  title: z.string().min(1).max(262144),
+  /** What the plugin does, as the list of plugins shows it. Not blank. */
+  description: z.string().min(1).max(262144),
+  /** The translations of the plugin's interface and of its schema, by key, in 256 KiB of JSON at most. */
+  messages: z.record(z.string(), z.unknown()),
+});
+
+/** The value {@link PluginVersionPublishLanguageSchema} validates. */
+export type PluginVersionPublishLanguage = z.infer<typeof PluginVersionPublishLanguageSchema>;
+
+/**
+ * One whole version of a plugin, as its publisher sends it. The server also caps each JSON document at 256 KiB
+ * with its numbers written in full, and refuses the NUL character and what else PostgreSQL does not store. It
+ * refuses a schema with a `$ref` that names anything but the schema or one of its subschemas or that holds a
+ * percent-encoded character, with an `$anchor` two subschemas share, with `$dynamicRef`, `$dynamicAnchor`,
+ * `$recursiveRef`, `$recursiveAnchor` or `format`, or with an `$id` or an `id` below its root. It also refuses
+ * a keyword that holds its subschemas in another shape than draft 2020-12 gives it, as an `items` that holds a
+ * list does, `additionalItems`, `definitions` and `dependencies`, which that draft dropped, and a JSON object
+ * as the value of a keyword that holds no subschema and is not `default`, `const` or `dependentRequired`, as a
+ * custom annotation. It refuses a validation keyword whose value has another type than that draft gives it, as
+ * `required: "a"`, `minLength: -1` or `type: "text"`, and a `$schema` that is not that draft's or sits below
+ * the root. It compiles no `pattern`.
+ */
+export const PluginVersionPublishRequestSchema = z.strictObject({
+  plugin: PluginNameSchema,
+  /** The version to publish. A prerelease, such as `1.2.0-dev.1`, publishes as a release does. */
+  version: PluginSemverSchema,
+  /** The JSON Schema (2020-12) the content of an instance follows. */
+  schema: z.record(z.string(), z.unknown()),
+  exports: PluginExportsSchema,
+  /** The source of the JavaScript module that renders the plugin, in 1 MiB of UTF-8 at most. */
+  ui: z.string().min(1),
+  /**
+   * The source of the JavaScript module that brings content from the previous version to this one, in 256 KiB of
+   * UTF-8 at most. Left out when the version needs none.
+   */
+  migration: z.string().min(1).optional(),
+  /**
+   * The translations of the version by language: English, as `en`, and 99 others at most. Each language is a
+   * BCP 47 tag in its canonical spelling, as `fr-FR` is. The server refuses any other, such as `FR` or `fr_fr`.
+   */
+  languages: z
+    .record(z.string(), PluginVersionPublishLanguageSchema)
+    .refine((languages) => Object.hasOwn(languages, "en") && Object.keys(languages).length <= 100),
+  /**
+   * The proof of the version, signed by the key of the request token. Its `plugin` and `version` claims are those
+   * of this request, `uiSHA256` is the SHA-256 of `ui` as UTF-8, and `migrationSHA256` that of `migration`. A
+   * request with a token carries a proof, and a request without one carries none.
+   */
+  proof: PluginProofSchema.optional(),
+});
+
+/** The value {@link PluginVersionPublishRequestSchema} validates. */
+export type PluginVersionPublishRequest = z.infer<typeof PluginVersionPublishRequestSchema>;
+
+/**
+ * Translations of one published version of a plugin, as its publisher sends them to replace those the version
+ * holds. The server holds each language to the rules of a publication.
+ */
+export const PluginMessagesUpdateRequestSchema = z.strictObject({
+  plugin: PluginNameSchema,
+  version: PluginSemverSchema,
+  /**
+   * The translations to store by language: 1 to 100 languages. Each language is a BCP 47 tag in its canonical
+   * spelling, as `fr-FR` is. The version keeps the languages left out, English included.
+   */
+  languages: z.record(z.string(), PluginVersionPublishLanguageSchema).refine((languages) => {
+    const count = Object.keys(languages).length;
+    return count >= 1 && count <= 100;
+  }),
+});
+
+/** The value {@link PluginMessagesUpdateRequestSchema} validates. */
+export type PluginMessagesUpdateRequest = z.infer<typeof PluginMessagesUpdateRequestSchema>;
+
+/** One published version of a plugin, with the proof it takes. */
+export const PluginVersionProofSchema = z.strictObject({
+  plugin: PluginNameSchema,
+  version: PluginSemverSchema,
+  /**
+   * The new proof of the version, signed by the key of the request token. Its `plugin` and `version` claims are
+   * those of this entry. `uiSHA256` is the `uiChecksum` the registry lists for the version, and `migrationSHA256`
+   * its `migrationChecksum`, left out when the version has none.
+   */
+  proof: PluginProofSchema,
+});
+
+/** The value {@link PluginVersionProofSchema} validates. */
+export type PluginVersionProof = z.infer<typeof PluginVersionProofSchema>;
+
+/** New proofs of published versions of plugins, as their publisher sends them: 1 to 100 versions, each once. */
+export const PluginVersionProofsUpdateRequestSchema = z.strictObject({
+  proofs: z.array(PluginVersionProofSchema).min(1).max(100),
+});
+
+/** The value {@link PluginVersionProofsUpdateRequestSchema} validates. */
+export type PluginVersionProofsUpdateRequest = z.infer<typeof PluginVersionProofsUpdateRequestSchema>;
+
+/** One version of a plugin, with what signing it again takes. */
+export const PluginVersionChecksumsSchema = z.object({
+  plugin: PluginNameSchema,
+  /** The version. A prerelease reads as one, such as `2.0.0-dev.1`. */
+  version: PluginSemverSchema,
+  /** The checksum of the UI module's bytes, which a proof of the version carries as `uiSHA256`. */
+  uiChecksum: PluginChecksumSchema,
+  /**
+   * The checksum of the migration module's bytes, which a proof of the version carries as `migrationSHA256`.
+   * Absent when the version ships no migration.
+   */
+  migrationChecksum: PluginChecksumSchema.optional(),
+  /**
+   * The ID of the API key that signed the proof the version holds. Absent for a version published without a key,
+   * as on a local stack.
+   */
+  apiKeyID: z.string().optional(),
+  publishedAt: DateSchema,
+});
+
+/** The value {@link PluginVersionChecksumsSchema} validates. */
+export type PluginVersionChecksums = z.infer<typeof PluginVersionChecksumsSchema>;
+
+/** A page of the versions of every plugin, oldest first, with how many the registry holds in all. */
+export const PluginVersionChecksumsPageSchema = z.object({
+  versions: z.array(PluginVersionChecksumsSchema),
+  total: z.int(),
+});
+
+/** The value {@link PluginVersionChecksumsPageSchema} validates. */
+export type PluginVersionChecksumsPage = z.infer<typeof PluginVersionChecksumsPageSchema>;
+
+/** A page of the versions of every plugin: at most `limit`, 100 when omitted, after the first `offset`. */
+export const PluginVersionChecksumsListRequestSchema = z.object({
+  limit: z.int().min(0).max(500).optional(),
+  offset: z.int().min(0).optional(),
+});
+
+/** The value {@link PluginVersionChecksumsListRequestSchema} validates. */
+export type PluginVersionChecksumsListRequest = z.infer<typeof PluginVersionChecksumsListRequestSchema>;
 
 /**
  * A page of the registry's plugins: at most `limit`, 100 when omitted, after the first `offset`. Titles and
@@ -192,9 +381,9 @@ export async function pluginManifestGet(
 }
 
 /**
- * Returns the JavaScript module that renders one version of a plugin, typed `text/javascript`. A published version
- * never changes, so a caller may keep the module for good. Throws on HTTP 404 when the registry holds no such
- * version.
+ * Returns the JavaScript module that renders one version of a plugin, typed `text/javascript`. The modules of a
+ * published version never change, so a caller may keep the module for good. Throws on HTTP 404 when the registry
+ * holds no such version.
  */
 export async function pluginUIGet(
   api: NarrativeEngineApi,
@@ -258,5 +447,106 @@ export async function pluginVersionList(
   return await api.fetch(`/v1/plugin/versions?${params.toString()}`, PluginVersionPageSchema, {
     method: "GET",
     accessToken,
+  });
+}
+
+/**
+ * Publishes one version of a plugin, whole: its manifest, its modules and its translations, or nothing. `body` is
+ * the JSON of a {@link PluginVersionPublishRequest}, already encoded: the publisher's request token is signed for
+ * those exact bytes, so the client sends them as they are. `requestToken` is that token, which a relay reads from
+ * the request it forwards, and which a local stack whose registry takes every request does without.
+ *
+ * Throws on HTTP 400 for a body that holds a member the registry does not know, which stores nothing, 401 for a
+ * request the publisher's key did not sign, 409 for a version the registry holds, which stays as it is, and 422 for
+ * a version that breaks a rule, whose problem names the field: `proof` for a proof that does not vouch for the
+ * version, or that comes without a request token. Throws on 429 once the key publishes
+ * faster than the server allows, 2 versions a minute and 5 in 15 minutes by default.
+ */
+export async function pluginVersionPublish(
+  api: NarrativeEngineApi,
+  requestToken: string | undefined,
+  body: BodyInit
+): Promise<void> {
+  await api.fetchVoid("/v1/plugin/version", {
+    method: "POST",
+    accessToken: requestToken,
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
+/**
+ * Replaces translations of one published version of a plugin, all of them or none. Each language of the body is
+ * stored whole, in place of the one the version held, and the version keeps its other languages. `body` is the
+ * JSON of a {@link PluginMessagesUpdateRequest}, already encoded, and `requestToken` the token its publisher signed
+ * for those exact bytes, as {@link pluginVersionPublish} takes them. The body carries no proof: the proof of a
+ * version covers its modules alone, and stays valid.
+ *
+ * Throws on HTTP 400 for a body that holds a member the registry does not know, 401 for a request the publisher's
+ * key did not sign, 404 for a version the registry lacks, and 422 for a language that breaks a rule, whose problem
+ * names the field. Throws on 429 once the key writes faster than the server allows, 2 requests a minute and 5 in
+ * 15 minutes by default. A refused request stores nothing.
+ */
+export async function pluginMessagesUpdate(
+  api: NarrativeEngineApi,
+  requestToken: string | undefined,
+  body: BodyInit
+): Promise<void> {
+  await api.fetchVoid("/v1/plugin/version/messages", {
+    method: "PUT",
+    accessToken: requestToken,
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
+/**
+ * Signs published versions again: replaces the proof of each version of the body, and the ID of the key that signed
+ * it, with the proof the body carries and the ID of the key of the request. A publisher whose key leaked signs its
+ * versions with a new key this way, from what {@link pluginVersionChecksumsList} lists. `body` is the JSON of a
+ * {@link PluginVersionProofsUpdateRequest}, already encoded, and `requestToken` the token the new key signed for
+ * those exact bytes. The registry writes every version of the body or none.
+ *
+ * Throws on HTTP 400 for a body that holds a member the registry does not know, and 401 for a request no key
+ * signed, on every stack: this route always needs a token. Throws on 422 naming the first place of the list the
+ * registry refuses: `proofs[i]` for a version named twice, `proofs[i].version` for a version it lacks, and
+ * `proofs[i].proof` for a proof that does not vouch for the version as it is stored. Throws on 429 once the key
+ * writes faster than the server allows, 2 requests a minute and 5 in 15 minutes by default.
+ */
+export async function pluginVersionProofsUpdate(
+  api: NarrativeEngineApi,
+  requestToken: string | undefined,
+  body: BodyInit
+): Promise<void> {
+  await api.fetchVoid("/v1/plugin/versions/proofs", {
+    method: "PUT",
+    accessToken: requestToken,
+    headers: { "Content-Type": "application/json" },
+    body,
+  });
+}
+
+/**
+ * Returns a page of every version of every plugin, prereleases too, oldest first, and their total. Each version
+ * comes with the checksums of its modules, which its proof carries, and the ID of the key that signed that proof.
+ * Raise `offset` by the versions received for the next page, while that stays below the total.
+ *
+ * `requestToken` is a token the publisher's key signed for an empty body, since a read sends none. A local stack
+ * whose registry takes every request does without. Throws on HTTP 401 for a request the publisher's key did not
+ * sign, and 422 for a page over 500 versions. Throws on 429 once the key reads faster than the server allows, 30
+ * pages a minute by default.
+ */
+export async function pluginVersionChecksumsList(
+  api: NarrativeEngineApi,
+  requestToken: string | undefined,
+  request: PluginVersionChecksumsListRequest = {}
+): Promise<PluginVersionChecksumsPage> {
+  const params = new URLSearchParams();
+  if (request.limit) params.set("limit", `${request.limit}`);
+  if (request.offset) params.set("offset", `${request.offset}`);
+  const query = params.toString();
+  return await api.fetch(`/v1/plugin/versions/checksums${query ? `?${query}` : ""}`, PluginVersionChecksumsPageSchema, {
+    method: "GET",
+    accessToken: requestToken,
   });
 }
