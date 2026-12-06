@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	servicejsonkeys "github.com/a-novel/service-json-keys/v2/pkg/go"
 	"github.com/a-novel/service-json-keys/v2/pkg/go/servicejsonkeystest"
 
+	"github.com/a-novel/service-narrative-engine/v2/internal/config"
 	"github.com/a-novel/service-narrative-engine/v2/internal/config/configtest"
 	"github.com/a-novel/service-narrative-engine/v2/internal/core"
 	"github.com/a-novel/service-narrative-engine/v2/internal/handlers"
@@ -37,11 +39,11 @@ func TestRestPluginVersionProofsUpdate(t *testing.T) {
 	// The route's gate, as every stack mounts it: it admits no request without a request token.
 	key := servicejsonkeystest.NewAPIKey(t, purpose)
 
-	verifier, err := servicejsonkeys.NewAPIKeyVerifier(servicejsonkeystest.APIKeys{key}, purpose)
+	withAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		servicejsonkeystest.APIKeys{key}, config.PermissionsConfigDefault.APIKeyPermissions,
+		servicejsonkeys.APIKeyGateConfig{}, configtest.Logger,
+	)
 	require.NoError(t, err)
-
-	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
-	gate := servicejsonkeys.NewAPIKeyGate(verifier, servicejsonkeys.APIKeyGateConfig{}, configtest.Logger)
 
 	// The proofs the handler asks the service to store for the whole body, with the ID of the key that
 	// authenticated the request.
@@ -155,11 +157,17 @@ func TestRestPluginVersionProofsUpdate(t *testing.T) {
 				t.Context(), http.MethodPut, "/v1/plugin/versions/proofs", strings.NewReader(testCase.body),
 			)
 
-			token := key.Sign(t, servicejsonkeystest.TypRequestToken, key.RequestClaims([]byte(testCase.body)))
-			request.Header.Set("Authorization", "Bearer "+token)
+			claims := key.RequestClaims([]byte(testCase.body))
+			claims["scope"] = config.PermissionPluginProofsWrite
+			request.Header.Set("Authorization", "Bearer "+key.Sign(t, servicejsonkeystest.TypRequestToken, claims))
+
+			router := chi.NewRouter()
+			withAPIKey(router, config.PermissionPluginProofsWrite).Put(
+				"/v1/plugin/versions/proofs", handlers.NewRestPluginVersionProofsUpdate(service, configtest.Logger).ServeHTTP,
+			)
 
 			w := httptest.NewRecorder()
-			gate(handlers.NewRestPluginVersionProofsUpdate(service, configtest.Logger)).ServeHTTP(w, request)
+			router.ServeHTTP(w, request)
 
 			response := w.Result()
 

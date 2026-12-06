@@ -127,6 +127,15 @@ func TestRestPluginManifestGet(t *testing.T) {
 			expectStatus: http.StatusConflict,
 		},
 		{
+			name: "Error/MessagesStale",
+
+			target: target,
+
+			serviceMock: &serviceMock[*core.PluginManifest]{err: core.ErrPluginMessagesStale},
+
+			expectStatus: http.StatusConflict,
+		},
+		{
 			name: "Error/Internal",
 
 			target: target,

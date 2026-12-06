@@ -172,14 +172,14 @@ Service tokens (images `rest`, `standalone-rest`). Without `SERVICE_TOKEN_ISSUER
 | `SERVICE_JSON_KEYS_TOKEN_PATH` | File the kubelet projects the service's token for the JSON Keys audience into. When set, the JSON Keys connection sends that token with every call, over TLS once `SERVICE_JSON_KEYS_TLS` is set.                                                                           |         |
 | `SERVICE_JSON_KEYS_TLS`        | Dial JSON Keys over TLS once `SERVICE_JSON_KEYS_TOKEN_PATH` is set, verifying its certificate for `SERVICE_JSON_KEYS_HOST` against the system roots, which `SSL_CERT_DIR` extends.                                                                                          | `false` |
 
-Plugin publishing (images `rest`, `standalone-rest`). Four routes take no session: their caller signs each request with a system API key, an Ed25519 key pair.
+Plugin publishing (images `rest`, `standalone-rest`). Four routes take no session: their caller signs each request with a system API key, an Ed25519 key pair, and names the permission of the route in the token's `scope`.
 
-- `POST /v1/plugin/version` publishes a version.
-- `PUT /v1/plugin/version/messages` replaces translations of a published version, which keeps its proof.
-- `PUT /v1/plugin/versions/proofs` signs published versions again, as a publisher does once its key leaked.
-- `GET /v1/plugin/versions/checksums` lists every version with the checksums a new proof carries.
+- `POST /v1/plugin/version` publishes a version: `narrative:plugin:publish`.
+- `PUT /v1/plugin/version/messages` replaces translations of a published version, which keeps its proof: `narrative:plugin:messages:write`.
+- `PUT /v1/plugin/versions/proofs` signs published versions again, as a publisher does once its key leaked: `narrative:plugin:proofs:write`.
+- `GET /v1/plugin/versions/checksums` lists every version with the checksums a new proof carries: `narrative:plugin:checksums:read`.
 
-The server holds no key: it verifies each request, and each proof, through JSON Keys, which holds the public key in `API_KEYS_PUBLISH_NARRATIVE_ENGINE_PLUGIN`, a setting its own README documents. A request without a token answers `401`, and so does one whose token JSON Keys refuses. `SERVICE_ISSUER_OPTIONAL` admits a request without a token on every route but the one that signs versions again, which takes a key on every stack. A stack that runs without service tokens also publishes without a key, and its versions carry no proof. By default each API key sends each write 2 requests a minute and 5 in 15 minutes, and reads 30 pages of checksums a minute: one more answers `429` with `Retry-After`. A request without a token counts on the rate of every route alone.
+The section `apiKeys` of [`permissions.config.yaml`](internal/config/permissions.config.yaml) grants the four to the purpose `publish-narrative-engine-plugin`. A permission taken out of it refuses its route to every key with `403`. The server holds no key: it verifies each request, and each proof, through JSON Keys, which holds the public key in `API_KEYS_PUBLISH_NARRATIVE_ENGINE_PLUGIN`, a setting its own README documents. A request without a token answers `401`, and so does one whose token JSON Keys refuses or names another route's permission. A version keeps the `iat` of the token of the last write of its translations, and a write signed no later answers `409`. `SERVICE_ISSUER_OPTIONAL` admits a request without a token on every route but the one that signs versions again, which takes a key on every stack. A stack that runs without service tokens also publishes without a key, and its versions carry no proof. By default each API key sends each write 2 requests a minute and 5 in 15 minutes, and reads 30 pages of checksums a minute: one more answers `429` with `Retry-After`. A request without a token counts on the rate of every route alone.
 
 Database connection pool (server images). The limits are **per process**. The database's `max_connections` has to cover every replica plus the migration job; the stock `postgres` default is 100.
 

@@ -17,3 +17,11 @@ roles:
     priority: 3
     inherits:
       - "auth:admin"
+# The purposes of the API keys the service authenticates. A purpose this section omits authenticates nothing.
+apiKeys:
+  "publish-narrative-engine-plugin":
+    permissions:
+      - "narrative:plugin:publish"
+      - "narrative:plugin:messages:write"
+      - "narrative:plugin:proofs:write"
+      - "narrative:plugin:checksums:read"

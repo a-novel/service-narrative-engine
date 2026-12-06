@@ -68,10 +68,11 @@ func main() {
 // mistake.
 //
 // The routes a publisher calls take no user's session: the writes of the plugin registry, and the
-// list of its checksums. Their caller signs each request with a system API key, which the route
-// verifies through JSON Keys. They refuse a request without a token, unless cfg opts a local stack
-// out of service tokens. The route that signs versions again refuses it on every stack: a proof is
-// stored with the ID of the key of the request.
+// list of its checksums. Their caller signs each request with a system API key, whose token names
+// the permission of the route in its scope. The route verifies the key through JSON Keys, and admits
+// it when cfg grants that permission to the key's purpose. They refuse a request without a token,
+// unless cfg opts a local stack out of service tokens. The route that signs versions again refuses it
+// on every stack: a proof is stored with the ID of the key of the request.
 func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Handler, error) {
 	withServiceToken, err := httpf.ServiceTokenGate(
 		cfg.ServiceToken, httpf.NewPoolClient(httpf.PoolOptions{}), cfg.Logger, cfg.Rest.Liveness,
@@ -85,22 +86,20 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 		return nil, fmt.Errorf("claims verifier: %w", err)
 	}
 
-	withAuth := serviceauthentication.NewAuthHandler(claimsVerifier, cfg.Permissions, cfg.Logger)
+	withAuth := serviceauthentication.NewAuthHandler(claimsVerifier, cfg.Permissions.Permissions, cfg.Logger)
 
+	withAPIKey, withRequiredAPIKey, err := newAPIKeyGates(cfg, jsonKeysClient)
+	if err != nil {
+		return nil, fmt.Errorf("api key gates: %w", err)
+	}
+
+	// The registry verifies the proof of each version with the keys of its publishers.
 	pluginPublisher, err := servicejsonkeys.NewAPIKeyVerifier(
 		jsonKeysClient, servicejsonkeys.APIKeyPurposePublishNarrativeEnginePlugin,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("plugin publisher verifier: %w", err)
 	}
-
-	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
-	withPluginPublisher := servicejsonkeys.NewAPIKeyGate(
-		pluginPublisher, servicejsonkeys.APIKeyGateConfig{TokenOptional: cfg.ServiceToken.IssuerOptional}, cfg.Logger,
-	)
-	// A stack that opts out of service tokens still signs versions again with a key.
-	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
-	withPluginSigner := servicejsonkeys.NewAPIKeyGate(pluginPublisher, servicejsonkeys.APIKeyGateConfig{}, cfg.Logger)
 
 	// =================================================================================================================
 	// DAO
@@ -280,17 +279,41 @@ func newRouter(cfg config.App, jsonKeysClient servicejsonkeys.Client) (http.Hand
 		withAuth(api, config.PermissionPluginRead).Get("/plugin/versions", handlerPluginVersionList.ServeHTTP)
 		// On each route a publisher calls, the gate comes first: the limit counts the requests of a key the
 		// gate verified.
-		item.With(withPluginPublisher, limit.PluginVersionWrite).
+		withAPIKey(item, config.PermissionPluginPublish).With(limit.PluginVersionWrite).
 			Post("/plugin/version", handlerPluginVersionPublish.ServeHTTP)
-		item.With(withPluginPublisher, limit.PluginMessagesWrite).
+		withAPIKey(item, config.PermissionPluginMessagesWrite).With(limit.PluginMessagesWrite).
 			Put("/plugin/version/messages", handlerPluginMessagesUpdate.ServeHTTP)
-		item.With(withPluginSigner, limit.PluginProofsWrite).
+		withRequiredAPIKey(item, config.PermissionPluginProofsWrite).With(limit.PluginProofsWrite).
 			Put("/plugin/versions/proofs", handlerPluginVersionProofsUpdate.ServeHTTP)
 		// The gate holds the body of a request in memory, and a read has none, so the list takes the lower
 		// of the two body limits.
-		item.With(withPluginPublisher, limit.PluginChecksumsRead).
+		withAPIKey(item, config.PermissionPluginChecksumsRead).With(limit.PluginChecksumsRead).
 			Get("/plugin/versions/checksums", handlerPluginVersionChecksumsList.ServeHTTP)
 	})
 
 	return withServiceToken(router), nil
+}
+
+// newAPIKeyGates returns the two gates of the routes a publisher calls, on the permissions cfg grants each purpose
+// of API keys. The first takes a request without a token when cfg opts a local stack out of service tokens. The
+// second never does: a stack that opts out still signs versions again with a key.
+func newAPIKeyGates(
+	cfg config.App, jsonKeysClient servicejsonkeys.Client,
+) (servicejsonkeys.APIKeyPermissionsHandler, servicejsonkeys.APIKeyPermissionsHandler, error) {
+	withAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		jsonKeysClient, cfg.Permissions.APIKeyPermissions,
+		servicejsonkeys.APIKeyGateConfig{TokenOptional: cfg.ServiceToken.IssuerOptional}, cfg.Logger,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("optional gate: %w", err)
+	}
+
+	withRequiredAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		jsonKeysClient, cfg.Permissions.APIKeyPermissions, servicejsonkeys.APIKeyGateConfig{}, cfg.Logger,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("required gate: %w", err)
+	}
+
+	return withAPIKey, withRequiredAPIKey, nil
 }

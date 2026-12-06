@@ -7,7 +7,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -15,6 +17,7 @@ import (
 	servicejsonkeys "github.com/a-novel/service-json-keys/v2/pkg/go"
 	"github.com/a-novel/service-json-keys/v2/pkg/go/servicejsonkeystest"
 
+	"github.com/a-novel/service-narrative-engine/v2/internal/config"
 	"github.com/a-novel/service-narrative-engine/v2/internal/config/configtest"
 	"github.com/a-novel/service-narrative-engine/v2/internal/core"
 	"github.com/a-novel/service-narrative-engine/v2/internal/handlers"
@@ -48,13 +51,11 @@ func TestRestPluginVersionPublish(t *testing.T) {
 	// and takes one that carries none.
 	key := servicejsonkeystest.NewAPIKey(t, purpose)
 
-	verifier, err := servicejsonkeys.NewAPIKeyVerifier(servicejsonkeystest.APIKeys{key}, purpose)
-	require.NoError(t, err)
-
-	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
-	gate := servicejsonkeys.NewAPIKeyGate(
-		verifier, servicejsonkeys.APIKeyGateConfig{TokenOptional: true}, configtest.Logger,
+	withAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		servicejsonkeystest.APIKeys{key}, config.PermissionsConfigDefault.APIKeyPermissions,
+		servicejsonkeys.APIKeyGateConfig{TokenOptional: true}, configtest.Logger,
 	)
+	require.NoError(t, err)
 
 	// published returns the version the handler asks the service for, changed by change.
 	published := func(change func(request *core.PluginVersionPublishRequest)) *core.PluginVersionPublishRequest {
@@ -87,12 +88,17 @@ func TestRestPluginVersionPublish(t *testing.T) {
 	proven := `{` + version + `, "migration": "` + migrate + `", "languages": {` + english + `, ` + french +
 		`}, "proof": "` + proof + `"}`
 
+	// The request token of the proven version, in the scope of the route. Its iat reaches the service.
+	provenClaims := key.RequestClaims([]byte(proven))
+	provenClaims["scope"] = config.PermissionPluginPublish
+	provenToken := key.Sign(t, servicejsonkeystest.TypRequestToken, provenClaims)
+
 	testCases := []struct {
 		name string
 
 		body string
-		// signed sends the request with a request token the test's API key signed for the body.
-		signed bool
+		// token is the request token the request carries as a Bearer token, none when empty.
+		token string
 
 		// serviceRequest is the version the handler asks the service for. The service is not called when it is
 		// nil.
@@ -114,14 +120,16 @@ func TestRestPluginVersionPublish(t *testing.T) {
 			expectLocation: "/v1/plugin/version?plugin=scenes-composer&version=1.10.0",
 		},
 		{
-			// The service receives the proof of the body, and the ID of the key that authenticated the request.
+			// The service receives the proof of the body, and the ID of the key that authenticated the request
+			// with the iat of its token, the first write of the version's translations.
 			name: "Success/APIKey",
 
-			body:   proven,
-			signed: true,
+			body:  proven,
+			token: provenToken,
 
 			serviceRequest: published(func(request *core.PluginVersionPublishRequest) {
 				request.Proof, request.APIKeyID = proof, key.ID
+				request.IssuedAt = time.Unix(provenClaims["iat"].(int64), 0)
 			}),
 
 			expectStatus:   http.StatusCreated,
@@ -265,13 +273,16 @@ func TestRestPluginVersionPublish(t *testing.T) {
 				t.Context(), http.MethodPost, "/v1/plugin/version", strings.NewReader(testCase.body),
 			)
 
-			if testCase.signed {
-				token := key.Sign(t, servicejsonkeystest.TypRequestToken, key.RequestClaims([]byte(testCase.body)))
-				request.Header.Set("Authorization", "Bearer "+token)
+			if testCase.token != "" {
+				request.Header.Set("Authorization", "Bearer "+testCase.token)
 			}
 
+			router := chi.NewRouter()
+			withAPIKey(router, config.PermissionPluginPublish).
+				Post("/v1/plugin/version", handlers.NewRestPluginVersionPublish(service, configtest.Logger).ServeHTTP)
+
 			w := httptest.NewRecorder()
-			gate(handlers.NewRestPluginVersionPublish(service, configtest.Logger)).ServeHTTP(w, request)
+			router.ServeHTTP(w, request)
 
 			response := w.Result()
 			require.Equal(t, testCase.expectLocation, response.Header.Get("Location"))
