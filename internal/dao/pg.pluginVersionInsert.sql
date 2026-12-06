@@ -16,7 +16,8 @@ WITH
         ui,
         proof,
         api_key_id,
-        published_at
+        published_at,
+        messages_issued_at
       )
     VALUES
       (
@@ -31,7 +32,8 @@ WITH
         ?8,
         ?9,
         ?10,
-        ?11
+        ?11,
+        ?12
       )
     RETURNING
       plugin,
@@ -65,8 +67,8 @@ SELECT
 FROM
   version,
   unnest(
-    ARRAY[?12]::text[],
     ARRAY[?13]::text[],
     ARRAY[?14]::text[],
-    ARRAY[?15]::text[]
+    ARRAY[?15]::text[],
+    ARRAY[?16]::text[]
   ) AS data (language, title, description, messages);

@@ -42,6 +42,10 @@ type PluginVersion struct {
 	// APIKeyID is the ID of the API key that signed Proof. Nil when Proof is.
 	APIKeyID *string `bun:"api_key_id"`
 
+	// MessagesIssuedAt is the "iat" of the request token that last wrote the translations, the publication
+	// included. Nil when no API key signed that write.
+	MessagesIssuedAt *time.Time `bun:"messages_issued_at"`
+
 	PublishedAt time.Time `bun:"published_at"`
 }
 

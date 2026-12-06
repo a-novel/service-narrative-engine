@@ -57,6 +57,9 @@ type PluginVersionInsertRequest struct {
 
 	// Languages holds the translations of the version, each language once.
 	Languages []PluginVersionInsertLanguage
+	// IssuedAt is the "iat" of the request token of the publication, which the version keeps as the last write
+	// of its translations. Nil when no API key signed the publication.
+	IssuedAt *time.Time
 
 	// Now is the instant stored as published_at.
 	Now time.Time
@@ -93,7 +96,7 @@ func (dao *PgPluginVersionInsert) Exec(ctx context.Context, request *PluginVersi
 		pluginVersionInsertQuery,
 		request.Plugin, request.Major, request.Minor, request.Patch, request.Prerelease,
 		string(request.Schema), string(request.Exports), request.Migration, request.UI,
-		request.Proof, request.APIKeyID, request.Now,
+		request.Proof, request.APIKeyID, request.Now, request.IssuedAt,
 		bun.List(languages), bun.List(titles), bun.List(descriptions), bun.List(messages),
 	).Exec(ctx)
 
