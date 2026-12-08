@@ -1,6 +1,6 @@
 module github.com/a-novel/service-narrative-engine
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/a-novel-kit/golib v0.68.0
