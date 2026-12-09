@@ -51,7 +51,7 @@ type RestPluginVersionPublishRequest struct {
 // body and a Location naming the read of the version's manifest (RFC 9110 §15.3.2).
 //
 // The route verifies its caller, an API key, before this handler runs. The handler reads the ID of that key
-// from the request's context, and no user.
+// and the "iat" of the request token from the request's context, and no user.
 type RestPluginVersionPublish struct {
 	service RestPluginVersionPublishService
 	logger  logging.Log
@@ -76,8 +76,9 @@ func (handler *RestPluginVersionPublish) ServeHTTP(w http.ResponseWriter, r *htt
 		return
 	}
 
-	// The key is absent for a request the route took without a token, as a local stack does.
+	// The key and the iat are absent for a request the route took without a token, as a local stack does.
 	apiKeyID, _ := servicejsonkeys.RequestAPIKey(ctx)
+	issuedAt, _ := servicejsonkeys.RequestTokenIssuedAt(ctx)
 
 	serviceRequest := &core.PluginVersionPublishRequest{
 		Plugin:    request.Plugin,
@@ -88,6 +89,7 @@ func (handler *RestPluginVersionPublish) ServeHTTP(w http.ResponseWriter, r *htt
 		Languages: loadPluginTranslations(request.Languages),
 		Proof:     request.Proof,
 		APIKeyID:  apiKeyID,
+		IssuedAt:  issuedAt,
 	}
 
 	if request.Migration != nil {

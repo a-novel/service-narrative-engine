@@ -7,10 +7,16 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	servicejsonkeys "github.com/a-novel/service-json-keys/v2/pkg/go"
+	"github.com/a-novel/service-json-keys/v2/pkg/go/servicejsonkeystest"
+
+	"github.com/a-novel/service-narrative-engine/v2/internal/config"
 	"github.com/a-novel/service-narrative-engine/v2/internal/config/configtest"
 	"github.com/a-novel/service-narrative-engine/v2/internal/core"
 	"github.com/a-novel/service-narrative-engine/v2/internal/handlers"
@@ -29,7 +35,24 @@ func TestRestPluginMessagesUpdate(t *testing.T) {
 		french  = `"fr": {"title": "Compositeur", "description": "Découpe une histoire.", "messages": ` + messages + `}`
 
 		whole = `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `, ` + french + `}}`
+
+		purpose = servicejsonkeys.APIKeyPurposePublishNarrativeEnginePlugin
 	)
+
+	// The route's gate, as a local stack mounts it: it authenticates a request that carries a request token,
+	// and takes one that carries none.
+	key := servicejsonkeystest.NewAPIKey(t, purpose)
+
+	withAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		servicejsonkeystest.APIKeys{key}, config.PermissionsConfigDefault.APIKeyPermissions,
+		servicejsonkeys.APIKeyGateConfig{TokenOptional: true}, configtest.Logger,
+	)
+	require.NoError(t, err)
+
+	// The request token of the whole body, in the scope of the route.
+	wholeClaims := key.RequestClaims([]byte(whole))
+	wholeClaims["scope"] = config.PermissionPluginMessagesWrite
+	wholeToken := key.Sign(t, servicejsonkeystest.TypRequestToken, wholeClaims)
 
 	// The translations the handler asks the service to store for the whole body.
 	translated := &core.PluginMessagesUpdateRequest{
@@ -40,10 +63,16 @@ func TestRestPluginMessagesUpdate(t *testing.T) {
 		},
 	}
 
+	// The same write under the request token of the body, which the service orders by the token's iat.
+	signedTranslated := *translated
+	signedTranslated.IssuedAt = time.Unix(wholeClaims["iat"].(int64), 0)
+
 	testCases := []struct {
 		name string
 
 		body string
+		// token is the request token the request carries as a Bearer token, none when empty.
+		token string
 
 		// serviceRequest is the write the handler asks the service for. The service is not called when it is
 		// nil.
@@ -59,6 +88,16 @@ func TestRestPluginMessagesUpdate(t *testing.T) {
 			body: whole,
 
 			serviceRequest: translated,
+
+			expectStatus: http.StatusNoContent,
+		},
+		{
+			name: "Success/APIKey",
+
+			body:  whole,
+			token: wholeToken,
+
+			serviceRequest: &signedTranslated,
 
 			expectStatus: http.StatusNoContent,
 		},
@@ -136,13 +175,22 @@ func TestRestPluginMessagesUpdate(t *testing.T) {
 				service.EXPECT().Exec(mock.Anything, testCase.serviceRequest).Return(testCase.serviceErr)
 			}
 
-			// The route verifies its publisher before the handler, which reads no user and no key.
+			// The route verifies its publisher before the handler, which reads the iat of its token and no user.
 			request := httptest.NewRequestWithContext(
 				t.Context(), http.MethodPut, "/v1/plugin/version/messages", strings.NewReader(testCase.body),
 			)
 
+			if testCase.token != "" {
+				request.Header.Set("Authorization", "Bearer "+testCase.token)
+			}
+
+			router := chi.NewRouter()
+			withAPIKey(router, config.PermissionPluginMessagesWrite).Put(
+				"/v1/plugin/version/messages", handlers.NewRestPluginMessagesUpdate(service, configtest.Logger).ServeHTTP,
+			)
+
 			w := httptest.NewRecorder()
-			handlers.NewRestPluginMessagesUpdate(service, configtest.Logger).ServeHTTP(w, request)
+			router.ServeHTTP(w, request)
 
 			response := w.Result()
 

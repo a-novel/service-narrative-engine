@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,10 +79,30 @@ func TestNewRouter(t *testing.T) {
 		return "Bearer " + key.Sign(t, servicejsonkeystest.TypRequestToken, claims)
 	}
 
+	// signed returns the Authorization header of a request whose token key signed for body, in the scope of
+	// permission, as a publisher signs the request of a route.
+	signed := func(key *servicejsonkeystest.APIKey, body []byte, permission string) string {
+		claims := key.RequestClaims(body)
+		claims["scope"] = permission
+
+		return bearer(key, claims)
+	}
+
+	// withdrawn returns the section apiKeys of the default permissions file, less permission, as the file
+	// reads once it is taken out. The default stays whole.
+	withdrawn := func(permission string) *servicejsonkeys.APIKeyPermissions {
+		granted := slices.Clone(config.PermissionsConfigDefault.APIKeys[purpose].Permissions)
+
+		return &servicejsonkeys.APIKeyPermissions{APIKeys: map[string]servicejsonkeys.APIKeyGrant{
+			purpose: {Permissions: slices.DeleteFunc(granted, func(granted string) bool { return granted == permission })},
+		}}
+	}
+
 	now := time.Now()
 
 	// The claims of a request token whose five minutes ended an hour ago.
 	expired := key.RequestClaims([]byte(version))
+	expired["scope"] = config.PermissionPluginPublish
 	expired["iat"] = now.Add(-time.Hour).Unix()
 	expired["exp"] = now.Add(-time.Hour + servicejsonkeys.APIKeyRequestLifetime).Unix()
 
@@ -101,6 +122,8 @@ func TestNewRouter(t *testing.T) {
 		// checksumsRead caps the pages of checksums each API key reads. The default rate stays when it is
 		// zero.
 		checksumsRead httpf.Rate
+		// apiKeys replaces the section apiKeys of the default permissions file when set.
+		apiKeys *servicejsonkeys.APIKeyPermissions
 
 		// method is the method of the request, GET when empty.
 		method string
@@ -183,7 +206,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnprocessableEntity,
 		},
@@ -219,7 +242,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(unknownKey, unknownKey.RequestClaims([]byte(version))),
+			authorization: signed(unknownKey, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnauthorized,
 		},
@@ -231,7 +254,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(deactivatedKey, deactivatedKey.RequestClaims([]byte(version))),
+			authorization: signed(deactivatedKey, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnauthorized,
 		},
@@ -244,7 +267,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(otherPurposeKey, otherPurposeKey.RequestClaims([]byte(version))),
+			authorization: signed(otherPurposeKey, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnauthorized,
 		},
@@ -269,7 +292,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(`{"plugin": "other"}`))),
+			authorization: signed(key, []byte(`{"plugin": "other"}`), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnauthorized,
 		},
@@ -287,6 +310,47 @@ func TestNewRouter(t *testing.T) {
 			expectStatus: http.StatusUnauthorized,
 		},
 		{
+			// A token that names no permission matches no route, as the tokens signed before the routes had one.
+			name: "Error/Publisher/NoScope",
+
+			serviceToken:  gated,
+			method:        http.MethodPost,
+			target:        publish,
+			body:          version,
+			token:         serviceToken,
+			authorization: bearer(key, key.RequestClaims([]byte(version))),
+
+			expectStatus: http.StatusUnauthorized,
+		},
+		{
+			// A token names the one route it was signed for: another route of the same key refuses it.
+			name: "Error/Publisher/OtherScope",
+
+			serviceToken:  gated,
+			method:        http.MethodPost,
+			target:        publish,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginMessagesWrite),
+
+			expectStatus: http.StatusUnauthorized,
+		},
+		{
+			// A permission taken out of the permissions file refuses its route to the key, whose token it still
+			// authenticates.
+			name: "Error/Publisher/PermissionWithdrawn",
+
+			serviceToken:  gated,
+			apiKeys:       withdrawn(config.PermissionPluginPublish),
+			method:        http.MethodPost,
+			target:        publish,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
+
+			expectStatus: http.StatusForbidden,
+		},
+		{
 			// The service token gate wraps the publish route too: a signed request still needs a caller's
 			// token.
 			name: "Error/Publisher/NoServiceToken",
@@ -295,7 +359,7 @@ func TestNewRouter(t *testing.T) {
 			method:        http.MethodPost,
 			target:        publish,
 			body:          version,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusUnauthorized,
 		},
@@ -309,7 +373,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
 
 			expectStatus: http.StatusRequestEntityTooLarge,
 		},
@@ -323,7 +387,7 @@ func TestNewRouter(t *testing.T) {
 			target:        publish,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
 			requests:      3,
 
 			expectStatus: http.StatusTooManyRequests,
@@ -337,7 +401,7 @@ func TestNewRouter(t *testing.T) {
 			target:        messages,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginMessagesWrite),
 
 			expectStatus: http.StatusUnprocessableEntity,
 		},
@@ -364,6 +428,31 @@ func TestNewRouter(t *testing.T) {
 			expectStatus: http.StatusUnauthorized,
 		},
 		{
+			name: "Error/Publisher/Messages/OtherScope",
+
+			serviceToken:  gated,
+			method:        http.MethodPut,
+			target:        messages,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
+
+			expectStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "Error/Publisher/Messages/PermissionWithdrawn",
+
+			serviceToken:  gated,
+			apiKeys:       withdrawn(config.PermissionPluginMessagesWrite),
+			method:        http.MethodPut,
+			target:        messages,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginMessagesWrite),
+
+			expectStatus: http.StatusForbidden,
+		},
+		{
 			name: "Error/Publisher/Messages/BodyTooLarge",
 
 			serviceToken:  gated,
@@ -372,7 +461,7 @@ func TestNewRouter(t *testing.T) {
 			target:        messages,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginMessagesWrite),
 
 			expectStatus: http.StatusRequestEntityTooLarge,
 		},
@@ -385,7 +474,7 @@ func TestNewRouter(t *testing.T) {
 			target:        messages,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginMessagesWrite),
 			requests:      3,
 
 			expectStatus: http.StatusTooManyRequests,
@@ -398,7 +487,7 @@ func TestNewRouter(t *testing.T) {
 			target:        proofs,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginProofsWrite),
 
 			expectStatus: http.StatusUnprocessableEntity,
 		},
@@ -426,6 +515,31 @@ func TestNewRouter(t *testing.T) {
 			expectStatus: http.StatusUnauthorized,
 		},
 		{
+			name: "Error/Publisher/Proofs/OtherScope",
+
+			serviceToken:  gated,
+			method:        http.MethodPut,
+			target:        proofs,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginPublish),
+
+			expectStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "Error/Publisher/Proofs/PermissionWithdrawn",
+
+			serviceToken:  gated,
+			apiKeys:       withdrawn(config.PermissionPluginProofsWrite),
+			method:        http.MethodPut,
+			target:        proofs,
+			body:          version,
+			token:         serviceToken,
+			authorization: signed(key, []byte(version), config.PermissionPluginProofsWrite),
+
+			expectStatus: http.StatusForbidden,
+		},
+		{
 			name: "Error/Publisher/Proofs/BodyTooLarge",
 
 			serviceToken:  gated,
@@ -434,7 +548,7 @@ func TestNewRouter(t *testing.T) {
 			target:        proofs,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginProofsWrite),
 
 			expectStatus: http.StatusRequestEntityTooLarge,
 		},
@@ -446,7 +560,7 @@ func TestNewRouter(t *testing.T) {
 			target:        proofs,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginProofsWrite),
 			requests:      3,
 
 			expectStatus: http.StatusTooManyRequests,
@@ -458,7 +572,7 @@ func TestNewRouter(t *testing.T) {
 			serviceToken:  gated,
 			target:        checksums,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims(nil)),
+			authorization: signed(key, nil, config.PermissionPluginChecksumsRead),
 
 			expectStatus: http.StatusUnprocessableEntity,
 		},
@@ -481,6 +595,27 @@ func TestNewRouter(t *testing.T) {
 			expectStatus: http.StatusUnauthorized,
 		},
 		{
+			name: "Error/Publisher/Checksums/OtherScope",
+
+			serviceToken:  gated,
+			target:        checksums,
+			token:         serviceToken,
+			authorization: signed(key, nil, config.PermissionPluginPublish),
+
+			expectStatus: http.StatusUnauthorized,
+		},
+		{
+			name: "Error/Publisher/Checksums/PermissionWithdrawn",
+
+			serviceToken:  gated,
+			apiKeys:       withdrawn(config.PermissionPluginChecksumsRead),
+			target:        checksums,
+			token:         serviceToken,
+			authorization: signed(key, nil, config.PermissionPluginChecksumsRead),
+
+			expectStatus: http.StatusForbidden,
+		},
+		{
 			// The gate holds the body of a request in memory, so the list reads one under the cap of a route
 			// that writes one item, although a read sends none.
 			name: "Error/Publisher/Checksums/BodyTooLarge",
@@ -490,7 +625,7 @@ func TestNewRouter(t *testing.T) {
 			target:        checksums,
 			body:          version,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims([]byte(version))),
+			authorization: signed(key, []byte(version), config.PermissionPluginChecksumsRead),
 
 			expectStatus: http.StatusRequestEntityTooLarge,
 		},
@@ -503,7 +638,7 @@ func TestNewRouter(t *testing.T) {
 			checksumsRead: httpf.Rate{Requests: 2, Window: time.Minute},
 			target:        checksums,
 			token:         serviceToken,
-			authorization: bearer(key, key.RequestClaims(nil)),
+			authorization: signed(key, nil, config.PermissionPluginChecksumsRead),
 			requests:      3,
 
 			expectStatus: http.StatusTooManyRequests,
@@ -520,6 +655,10 @@ func TestNewRouter(t *testing.T) {
 			cfg.Limits.RateLimitPluginChecksumsRead = cmp.Or(
 				testCase.checksumsRead, cfg.Limits.RateLimitPluginChecksumsRead,
 			)
+
+			if testCase.apiKeys != nil {
+				cfg.Permissions.APIKeyPermissions = *testCase.apiKeys
+			}
 
 			router, err := newRouter(cfg, publisherKeys)
 			require.ErrorIs(t, err, testCase.expectErr)

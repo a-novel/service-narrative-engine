@@ -3,8 +3,6 @@ package config
 import (
 	"time"
 
-	serviceauthentication "github.com/a-novel/service-authentication/v2/pkg/go"
-
 	"github.com/a-novel-kit/golib/grpcf"
 	"github.com/a-novel-kit/golib/httpf"
 	"github.com/a-novel-kit/golib/logging"
@@ -86,8 +84,8 @@ type App struct {
 	App Main
 	// Dependencies configures the services the service calls.
 	Dependencies Dependencies
-	// Permissions maps each role to the permissions it grants.
-	Permissions serviceauthentication.Permissions
+	// Permissions maps each role, and each purpose of API keys, to the permissions it grants.
+	Permissions Permissions
 	// Rest configures the REST server.
 	Rest httpf.ServerConfig
 	// ServiceToken names the service tokens the REST server accepts. Without an issuer, the server

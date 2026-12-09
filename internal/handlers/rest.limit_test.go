@@ -137,13 +137,11 @@ func TestRestLimits(t *testing.T) {
 	forger := servicejsonkeystest.NewAPIKey(t, purpose)
 	forger.ID = publisher.ID
 
-	verifier, err := servicejsonkeys.NewAPIKeyVerifier(servicejsonkeystest.APIKeys{publisher, otherPublisher}, purpose)
-	require.NoError(t, err)
-
-	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
-	gate := servicejsonkeys.NewAPIKeyGate(
-		verifier, servicejsonkeys.APIKeyGateConfig{TokenOptional: true}, configtest.Logger,
+	withAPIKey, err := servicejsonkeys.NewAPIKeyHandler(
+		servicejsonkeystest.APIKeys{publisher, otherPublisher}, config.PermissionsConfigDefault.APIKeyPermissions,
+		servicejsonkeys.APIKeyGateConfig{TokenOptional: true}, configtest.Logger,
 	)
+	require.NoError(t, err)
 
 	twoAMinute := httpf.Rate{Requests: 2, Window: time.Minute}
 	fiveAQuarter := httpf.Rate{Requests: 5, Window: 15 * time.Minute}
@@ -154,6 +152,8 @@ func TestRestLimits(t *testing.T) {
 	// publisherRoute is a route a publisher calls, with the limit the server mounts on it.
 	type publisherRoute struct {
 		method, path string
+		// permission is the permission the route requires, which the request tokens of its cases name.
+		permission string
 		// body is the body of a request to the route, empty for a read.
 		body string
 		// policies returns the settings of the route's limit, from its short window and its long one. The
@@ -164,6 +164,7 @@ func TestRestLimits(t *testing.T) {
 
 	versionRoute := &publisherRoute{
 		method: http.MethodPost, path: "/v1/plugin/version", body: written,
+		permission: config.PermissionPluginPublish,
 		policies: func(burst, sustained httpf.Rate) config.Limits {
 			return config.Limits{RateLimitPluginVersionWriteBurst: burst, RateLimitPluginVersionWrite: sustained}
 		},
@@ -171,6 +172,7 @@ func TestRestLimits(t *testing.T) {
 	}
 	messagesRoute := &publisherRoute{
 		method: http.MethodPut, path: "/v1/plugin/version/messages", body: written,
+		permission: config.PermissionPluginMessagesWrite,
 		policies: func(burst, sustained httpf.Rate) config.Limits {
 			return config.Limits{RateLimitPluginMessagesWriteBurst: burst, RateLimitPluginMessagesWrite: sustained}
 		},
@@ -178,6 +180,7 @@ func TestRestLimits(t *testing.T) {
 	}
 	proofsRoute := &publisherRoute{
 		method: http.MethodPut, path: "/v1/plugin/versions/proofs", body: written,
+		permission: config.PermissionPluginProofsWrite,
 		policies: func(burst, sustained httpf.Rate) config.Limits {
 			return config.Limits{RateLimitPluginProofsWriteBurst: burst, RateLimitPluginProofsWrite: sustained}
 		},
@@ -186,6 +189,7 @@ func TestRestLimits(t *testing.T) {
 	// The list of checksums counts on one window, which the cases name as the short one.
 	checksumsRoute := &publisherRoute{
 		method: http.MethodGet, path: "/v1/plugin/versions/checksums",
+		permission: config.PermissionPluginChecksumsRead,
 		policies: func(burst, _ httpf.Rate) config.Limits {
 			return config.Limits{RateLimitPluginChecksumsRead: burst}
 		},
@@ -370,7 +374,7 @@ func TestRestLimits(t *testing.T) {
 			answer := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusCreated) }
 
 			router := chi.NewRouter()
-			router.With(gate, route.limit(limit)).MethodFunc(route.method, route.path, answer)
+			withAPIKey(router, route.permission).With(route.limit(limit)).MethodFunc(route.method, route.path, answer)
 
 			for index, publication := range testCase.publications {
 				body := []byte(route.body)
@@ -379,9 +383,10 @@ func TestRestLimits(t *testing.T) {
 				request := httptest.NewRequestWithContext(t.Context(), route.method, route.path, bytes.NewReader(body))
 
 				if publication.key != nil {
-					token := publication.key.Sign(
-						t, servicejsonkeystest.TypRequestToken, publication.key.RequestClaims(body),
-					)
+					claims := publication.key.RequestClaims(body)
+					claims["scope"] = route.permission
+
+					token := publication.key.Sign(t, servicejsonkeystest.TypRequestToken, claims)
 					request.Header.Set("Authorization", "Bearer "+token)
 				}
 
