@@ -453,14 +453,16 @@ export async function pluginVersionList(
 /**
  * Publishes one version of a plugin, whole: its manifest, its modules and its translations, or nothing. `body` is
  * the JSON of a {@link PluginVersionPublishRequest}, already encoded: the publisher's request token is signed for
- * those exact bytes, so the client sends them as they are. `requestToken` is that token, which a relay reads from
- * the request it forwards, and which a local stack whose registry takes every request does without.
+ * those exact bytes, so the client sends them as they are. `requestToken` is that token, in the scope
+ * `narrative:plugin:publish`, which a relay reads from the request it forwards, and which a local stack whose
+ * registry takes every request does without.
  *
  * Throws on HTTP 400 for a body that holds a member the registry does not know, which stores nothing, 401 for a
- * request the publisher's key did not sign, 409 for a version the registry holds, which stays as it is, and 422 for
- * a version that breaks a rule, whose problem names the field: `proof` for a proof that does not vouch for the
- * version, or that comes without a request token. Throws on 429 once the key publishes faster than the server allows,
- * 2 versions a minute and 5 in 15 minutes by default.
+ * request the publisher's key did not sign for this route, 403 for a key whose purpose the registry does not grant
+ * the scope, 409 for a version the registry holds, which stays as it is, and 422 for a version that breaks a rule,
+ * whose problem names the field: `proof` for a proof that does not vouch for the version, or that comes without a
+ * request token. Throws on 429 once the key publishes faster than the server allows, 2 versions a minute and 5 in 15
+ * minutes by default.
  */
 export async function pluginVersionPublish(
   api: NarrativeEngineApi,
@@ -479,13 +481,16 @@ export async function pluginVersionPublish(
  * Replaces translations of one published version of a plugin, all of them or none. Each language of the body is
  * stored whole, in place of the one the version held, and the version keeps its other languages. `body` is the
  * JSON of a {@link PluginMessagesUpdateRequest}, already encoded, and `requestToken` the token its publisher signed
- * for those exact bytes, as {@link pluginVersionPublish} takes them. The body carries no proof: the proof of a
- * version covers its modules alone, and stays valid.
+ * for those exact bytes in the scope `narrative:plugin:messages:write`, as {@link pluginVersionPublish} takes them.
+ * The body carries no proof: the proof of a version covers its modules alone, and stays valid.
  *
  * Throws on HTTP 400 for a body that holds a member the registry does not know, 401 for a request the publisher's
- * key did not sign, 404 for a version the registry lacks, and 422 for a language that breaks a rule, whose problem
- * names the field. Throws on 429 once the key writes faster than the server allows, 2 requests a minute and 5 in
- * 15 minutes by default. A refused request stores nothing.
+ * key did not sign for this route, 403 for a key whose purpose the registry does not grant the scope, 404 for a
+ * version the registry lacks, and 422 for a language that breaks a rule, whose problem names the field. Throws on
+ * 409 for a token signed no later than the one of the last write of the version's translations, its publication
+ * included, such as a request sent again: sign the request again to send it once more. Throws on 429 once the key
+ * writes faster than the server allows, 2 requests a minute and 5 in 15 minutes by default. A refused request
+ * stores nothing.
  */
 export async function pluginMessagesUpdate(
   api: NarrativeEngineApi,
@@ -505,13 +510,15 @@ export async function pluginMessagesUpdate(
  * it, with the proof the body carries and the ID of the key of the request. A publisher whose key leaked signs its
  * versions with a new key this way, from what {@link pluginVersionChecksumsList} lists. `body` is the JSON of a
  * {@link PluginVersionProofsUpdateRequest}, already encoded, and `requestToken` the token the new key signed for
- * those exact bytes. The registry writes every version of the body or none.
+ * those exact bytes in the scope `narrative:plugin:proofs:write`. The registry writes every version of the body or
+ * none.
  *
- * Throws on HTTP 400 for a body that holds a member the registry does not know, and 401 for a request no key
- * signed, on every stack: this route always needs a token. Throws on 422 naming the first place of the list the
- * registry refuses: `proofs[i]` for a version named twice, `proofs[i].version` for a version it lacks, and
- * `proofs[i].proof` for a proof that does not vouch for the version as it is stored. Throws on 429 once the key
- * writes faster than the server allows, 2 requests a minute and 5 in 15 minutes by default.
+ * Throws on HTTP 400 for a body that holds a member the registry does not know, 401 for a request no key signed for
+ * this route, on every stack, since this route always needs a token, and 403 for a key whose purpose the registry
+ * does not grant the scope. Throws on 422 naming the first place of the list the registry refuses: `proofs[i]` for a
+ * version named twice, `proofs[i].version` for a version it lacks, and `proofs[i].proof` for a proof that does not
+ * vouch for the version as it is stored. Throws on 429 once the key writes faster than the server allows, 2 requests
+ * a minute and 5 in 15 minutes by default.
  */
 export async function pluginVersionProofsUpdate(
   api: NarrativeEngineApi,
@@ -533,10 +540,11 @@ export async function pluginVersionProofsUpdate(
  * during the read can make the next page repeat a version already received, never skip one, so key the versions
  * received by plugin and version.
  *
- * `requestToken` is a token the publisher's key signed for an empty body, since a read sends none. A local stack
- * whose registry takes every request does without. Throws on HTTP 401 for a request the publisher's key did not
- * sign, and 422 for a page over 500 versions. Throws on 429 once the key reads faster than the server allows, 30
- * pages a minute by default.
+ * `requestToken` is a token the publisher's key signed for an empty body, since a read sends none, in the scope
+ * `narrative:plugin:checksums:read`. A local stack whose registry takes every request does without. Throws on HTTP
+ * 401 for a request the publisher's key did not sign for this route, 403 for a key whose purpose the registry does
+ * not grant the scope, and 422 for a page over 500 versions. Throws on 429 once the key reads faster than the server
+ * allows, 30 pages a minute by default.
  */
 export async function pluginVersionChecksumsList(
   api: NarrativeEngineApi,
