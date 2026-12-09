@@ -40,6 +40,7 @@ func TestRestPluginVersionProofsUpdate(t *testing.T) {
 	verifier, err := servicejsonkeys.NewAPIKeyVerifier(servicejsonkeystest.APIKeys{key}, purpose)
 	require.NoError(t, err)
 
+	//nolint:staticcheck // Deprecated gate, which a-novel/service-narrative-engine#1280 moves to NewAPIKeyHandler.
 	gate := servicejsonkeys.NewAPIKeyGate(verifier, servicejsonkeys.APIKeyGateConfig{}, configtest.Logger)
 
 	// The proofs the handler asks the service to store for the whole body, with the ID of the key that
