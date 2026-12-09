@@ -185,8 +185,14 @@ func TestPluginVersionPublish(t *testing.T) {
 		return request
 	}
 
-	// signed gives a request the proof of its version, and the API key that authenticated it.
-	signed := func(request *core.PluginVersionPublishRequest) { request.Proof, request.APIKeyID = proof, apiKeyID }
+	// signedAt is the iat of the request token of a signed request.
+	signedAt := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+
+	// signed gives a request the proof of its version, and the API key that authenticated it with a token
+	// signed at signedAt.
+	signed := func(request *core.PluginVersionPublishRequest) {
+		request.Proof, request.APIKeyID, request.IssuedAt = proof, apiKeyID, signedAt
+	}
 
 	noMigration := func(request *core.PluginVersionPublishRequest) { request.Migration = nil }
 
@@ -242,9 +248,10 @@ func TestPluginVersionPublish(t *testing.T) {
 		return request
 	}
 
-	// stores gives a write the proof of a signed request, and the ID of its key.
+	// stores gives a write the proof of a signed request, the ID of its key, and the iat of its token, which the
+	// version keeps as the last write of its translations.
 	stores := func(request *dao.PluginVersionInsertRequest) {
-		request.Proof, request.APIKeyID = new(proof), new(apiKeyID)
+		request.Proof, request.APIKeyID, request.IssuedAt = new(proof), new(apiKeyID), new(signedAt)
 	}
 
 	// jsonKeysMock is what JSON Keys answers to the proof of a request.
