@@ -27,11 +27,15 @@ func TestPgPluginMessagesUpsert(t *testing.T) {
 		}
 	}
 
+	// request returns a write of these translations, which an API key signed at now.
 	request := func(
 		key dao.PluginVersionKey, languages ...dao.PluginVersionInsertLanguage,
 	) *dao.PluginMessagesUpsertRequest {
-		return &dao.PluginMessagesUpsertRequest{PluginVersionKey: key, Languages: languages}
+		return &dao.PluginMessagesUpsertRequest{PluginVersionKey: key, Languages: languages, IssuedAt: new(now)}
 	}
+
+	unsigned := request(composer1100, language("fr", "Compositeur"))
+	unsigned.IssuedAt = nil
 
 	// upserted returns the translations the registry holds once it applied a request to held: each language of
 	// the request in place of the row its version held for it, or beside the rows it held.
@@ -46,6 +50,18 @@ func TestPgPluginMessagesUpsert(t *testing.T) {
 				held = append(held, row)
 			} else {
 				held[index] = row
+			}
+		}
+
+		return held
+	}
+
+	// stamped returns the versions the registry holds once it applied a request to held: the version of the
+	// request keeps the iat of the write, signed or not, and the others stay as they are.
+	stamped := func(held []*dao.PluginVersion, request *dao.PluginMessagesUpsertRequest) []*dao.PluginVersion {
+		for _, version := range held {
+			if version.PluginVersionKey == request.PluginVersionKey {
+				version.MessagesIssuedAt = request.IssuedAt
 			}
 		}
 
@@ -78,6 +94,12 @@ func TestPgPluginMessagesUpsert(t *testing.T) {
 			name: "Success/ReplaceAndAdd",
 
 			request: request(composer1100, language("de", "Szenenkomponist"), language("en", "Composer")),
+		},
+		{
+			// A write no key signed leaves the version without an iat, which the next signed write passes.
+			name: "Success/Unsigned",
+
+			request: unsigned,
 		},
 		{
 			name: "Success/Prerelease",
@@ -125,14 +147,15 @@ func TestPgPluginMessagesUpsert(t *testing.T) {
 				err := daoPluginMessagesUpsert.Exec(ctx, testCase.request)
 				require.ErrorIs(t, err, testCase.expectErr)
 
-				expectMessages := data.pluginMessages
+				expectVersions, expectMessages := data.pluginVersions, data.pluginMessages
 				if testCase.expectErr == nil {
+					expectVersions = stamped(expectVersions, testCase.request)
 					expectMessages = upserted(expectMessages, testCase.request)
 				}
 
-				// A write of the translations leaves every version as it is.
+				// A write of the translations changes nothing of a version but its iat.
 				versions, messages := listRegistry(ctx, t)
-				require.ElementsMatch(t, data.pluginVersions, versions)
+				require.ElementsMatch(t, expectVersions, versions)
 				require.ElementsMatch(t, expectMessages, messages)
 			})
 		})
@@ -152,7 +175,8 @@ func TestPgPluginMessagesUpsert(t *testing.T) {
 			require.Error(t, err)
 			require.NotErrorIs(t, err, dao.ErrPluginVersionNotFound)
 
-			_, messages := listRegistry(ctx, t)
+			versions, messages := listRegistry(ctx, t)
+			require.ElementsMatch(t, data.pluginVersions, versions)
 			require.ElementsMatch(t, data.pluginMessages, messages)
 		})
 	})

@@ -39,6 +39,10 @@ var (
 	updatedAt = time.Date(2021, 1, 2, 0, 0, 0, 0, time.UTC)
 	now       = time.Date(2021, 1, 3, 0, 0, 0, 0, time.UTC)
 
+	// pluginMessagesIssuedAt is the iat of the request token that last wrote the translations of the one fixture
+	// version an API key published.
+	pluginMessagesIssuedAt = time.Date(2021, 1, 1, 12, 0, 0, 0, time.UTC)
+
 	// documentUpdatedAt is when the contents of the fixtures last changed, to the microsecond PostgreSQL
 	// keeps. A write names it to apply.
 	documentUpdatedAt = time.Date(2021, 1, 2, 0, 0, 0, 123456000, time.UTC)
@@ -223,6 +227,7 @@ func pluginFixtures() fixtures {
 
 	signed := version(composer1100, pluginSchemaNext, pluginMigration(composer1100))
 	signed.Proof, signed.APIKeyID = new(pluginProof), new(pluginAPIKeyID)
+	signed.MessagesIssuedAt = new(pluginMessagesIssuedAt)
 
 	return fixtures{
 		pluginVersions: []*dao.PluginVersion{

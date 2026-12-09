@@ -44,7 +44,7 @@ func TestPgPluginVersionInsert(t *testing.T) {
 		version := &dao.PluginVersion{
 			PluginVersionKey: request.PluginVersionKey, Schema: request.Schema, Exports: request.Exports,
 			Migration: request.Migration, UI: request.UI, Proof: request.Proof, APIKeyID: request.APIKeyID,
-			PublishedAt: request.Now,
+			MessagesIssuedAt: request.IssuedAt, PublishedAt: request.Now,
 		}
 
 		messages := make([]*dao.PluginMessages, len(request.Languages))
@@ -60,6 +60,7 @@ func TestPgPluginVersionInsert(t *testing.T) {
 
 	signed := request(composer1110, pluginMigration(composer1110), english)
 	signed.Proof, signed.APIKeyID = new(pluginProof), new(pluginAPIKeyID)
+	signed.IssuedAt = new(now)
 
 	untitled := french
 	untitled.Title = ""
@@ -77,7 +78,8 @@ func TestPgPluginVersionInsert(t *testing.T) {
 			request: request(composer1110, pluginMigration(composer1110), english, french),
 		},
 		{
-			// A version published with an API key stores its proof and the ID of the key.
+			// A version published with an API key stores its proof, the ID of the key, and the iat of the
+			// publication as the last write of its translations.
 			name: "Success/Proof",
 
 			request: signed,
