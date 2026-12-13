@@ -240,7 +240,7 @@ importers:
         version: 2.17.0(@grafana/faro-web-sdk@2.16.0)(@grafana/faro-web-tracing@2.16.0)(zod@4.6.7)
       '@a-novel-kit/nodelib-config':
         specifier: ^2.13.0
-        version: 2.17.0(edda6c6744e5f3985c8f7658f8ccea14)
+        version: 2.17.0(f34deaca81d1682ec64dec592a53b3d6)
       '@a-novel-kit/nodelib-test':
         specifier: ^2.13.0
         version: 2.17.0(@a-novel-kit/nodelib-browser@2.17.0(@grafana/faro-web-sdk@2.16.0)(@grafana/faro-web-tracing@2.16.0)(zod@4.6.7))(jsdom@31.0.1)(playwright@1.65.2)
@@ -258,10 +258,10 @@ importers:
         version: 10.0.1(eslint@10.16.0(jiti@2.7.0))
       '@redocly/cli':
         specifier: ^2.20.4
-        version: 2.88.0
+        version: 2.89.0
       '@trivago/prettier-plugin-sort-imports':
         specifier: ^6.0.2
-        version: 6.1.0(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+        version: 6.1.2(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.11
@@ -1137,9 +1137,9 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@redocly/cli@2.88.0':
-    resolution: {integrity: sha512-Rto7RP7xsSkF9sYgnk8guexZ0e+nhKv9nwe04t4mIffQkxz9Dv4X1fgxwdk4FGTdassBrD2Hr+aFHvor74YfFg==}
-    engines: {node: '>=22.12.0 || >=20.19.0 <21.0.0', npm: '>=10'}
+  '@redocly/cli@2.89.0':
+    resolution: {integrity: sha512-d8JzgssGgEisa+BXe0gTy0L34bthf8Ijpdhn0JPZoCuAP+sw1M0wFL/ErgxqkVXnSOfGgJGo3uHkUEZ0Jg1C7w==}
+    engines: {node: '>=22.13.0', npm: '>=10'}
     hasBin: true
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
@@ -1403,14 +1403,14 @@ packages:
   '@swc/types@0.1.28':
     resolution: {integrity: sha512-V6Mnml8v09QALx6K0elJ7o9K/MkVDtW3t6L+7Ou/JcWtb3xwId2AH4FeOceySd2JaO87IMw4+6vSZxLm34LPbw==}
 
-  '@trivago/prettier-plugin-sort-imports@6.1.0':
-    resolution: {integrity: sha512-UYsX13EZmw8vdDqJRwTkrgRdmVnCZh9M4EXqeaUV26a3/1fViCFxnf5v5+xJJNkXTPX630S7fkH3XxbsRxKOrQ==}
+  '@trivago/prettier-plugin-sort-imports@6.1.2':
+    resolution: {integrity: sha512-655qf8TVMu+KqTYMnw0b+2pDZ4oXDYeyOTvLy5XZjqd7drLb9KgYG/Dcy1+lrMvfvjSEQazakMvP8HN0bznUvA==}
     engines: {node: '>= 20'}
     peerDependencies:
       '@vue/compiler-sfc': 3.x
       prettier: 2.x - 3.x
       prettier-plugin-ember-template-tag: '>= 2.0.0'
-      prettier-plugin-svelte: 3.x
+      prettier-plugin-svelte: 3.x || 4.x
       svelte: '>=5.51.5'
     peerDependenciesMeta:
       '@vue/compiler-sfc':
@@ -2728,7 +2728,7 @@ snapshots:
       '@grafana/faro-web-tracing': 2.16.0
       zod: 4.6.7
 
-  '@a-novel-kit/nodelib-config@2.17.0(edda6c6744e5f3985c8f7658f8ccea14)':
+  '@a-novel-kit/nodelib-config@2.17.0(f34deaca81d1682ec64dec592a53b3d6)':
     dependencies:
       '@eslint/compat': 2.1.1(eslint@10.16.0(jiti@2.7.0))
       '@eslint/config-helpers': 0.7.0
@@ -2737,7 +2737,7 @@ snapshots:
       '@storybook/addon-vitest': 11.0.2(@vitest/browser-playwright@5.1.2)(@vitest/browser@5.1.2)(react@19.3.1)(storybook@11.0.2(prettier@3.10.2)(react@19.3.1))(vitest@5.1.2)
       '@sveltejs/adapter-node': 6.0.6(@sveltejs/kit@3.5.0(@opentelemetry/api@1.10.0)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       '@sveltejs/kit': 3.5.0(@opentelemetry/api@1.10.0)(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
-      '@trivago/prettier-plugin-sort-imports': 6.1.0(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+      '@trivago/prettier-plugin-sort-imports': 6.1.2(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))
       '@types/node': 26.6.11
       '@vitest/browser-playwright': 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))(vitest@5.1.2)
       eslint: 10.16.0(jiti@2.7.0)
@@ -3340,7 +3340,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@redocly/cli@2.88.0': {}
+  '@redocly/cli@2.89.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.4.0':
     optional: true
@@ -3513,7 +3513,7 @@ snapshots:
     dependencies:
       '@swc/counter': 0.1.3
 
-  '@trivago/prettier-plugin-sort-imports@6.1.0(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))':
+  '@trivago/prettier-plugin-sort-imports@6.1.2(prettier-plugin-svelte@4.2.0(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(prettier@3.10.2)(svelte@5.60.2(@typescript-eslint/types@8.75.0))':
     dependencies:
       '@babel/generator': 7.29.17
       '@babel/parser': 7.29.17
