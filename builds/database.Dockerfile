@@ -7,8 +7,8 @@ RUN apk add --no-cache curl jq
 # One pinned checksum list verifies the apko release archive of every architecture. GitHub's release
 # downloads answer 5xx now and then, so each download retries; the checksums still decide what is used.
 ARG TARGETARCH
-ARG APKO_VERSION=1.5.24
-ARG APKO_CHECKSUMS_SHA256=1bc49f7e4527eb5fb9f6f446fd3956638b8bf420c36ed29d42f488a30281e3d5
+ARG APKO_VERSION=1.5.26
+ARG APKO_CHECKSUMS_SHA256=b68b107ce6e7cfd8f727da7d6da1e26162f436d6f3566dfc13301a24f040439a
 WORKDIR /tmp
 RUN archive="apko_${APKO_VERSION}_linux_${TARGETARCH}" \
     && curl -fsSL --retry 5 --retry-all-errors \
