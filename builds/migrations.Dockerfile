@@ -1,5 +1,5 @@
 # Runs the migrations job: applies pending database schema migrations.
-FROM docker.io/library/golang:1.27.4-alpine AS builder
+FROM docker.io/library/golang:1.27.5-alpine AS builder
 
 ENV CGO_ENABLED=0
 
@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go build -ldflags="-s -w" -trimpath -o /migrations ./cmd/migrations/
 
-FROM docker.io/library/alpine:3.25.0
+FROM docker.io/library/alpine:3.25.1
 
 COPY --from=builder /migrations /migrations
 

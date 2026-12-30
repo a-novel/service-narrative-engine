@@ -1,5 +1,5 @@
 # Assemble signed Wolfi packages with a versioned upstream builder.
-FROM docker.io/library/alpine:3.25.0 AS packages
+FROM docker.io/library/alpine:3.25.1 AS packages
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # curl and jq serve this stage alone and never reach the image, so their versions can't change it.
 # hadolint ignore=DL3018
@@ -7,8 +7,8 @@ RUN apk add --no-cache curl jq
 # One pinned checksum list verifies the apko release archive of every architecture. GitHub's release
 # downloads answer 5xx now and then, so each download retries; the checksums still decide what is used.
 ARG TARGETARCH
-ARG APKO_VERSION=1.5.7
-ARG APKO_CHECKSUMS_SHA256=8d7fea5872b39b5bcd433705e94199e9f18a739633ee17aedc88acb3f1ea6870
+ARG APKO_VERSION=1.5.29
+ARG APKO_CHECKSUMS_SHA256=3f814bb7928cbc83c1dbae213697152278d96560f34fef0dce190a5b0dd1dd94
 WORKDIR /tmp
 RUN archive="apko_${APKO_VERSION}_linux_${TARGETARCH}" \
     && curl -fsSL --retry 5 --retry-all-errors \
@@ -31,8 +31,8 @@ RUN for config in database database.builder; do \
             echo "$lock is out of date: run apko lock on $config.apko.yaml" >&2; exit 1; \
         fi; \
     done
-ARG PGBACKREST_VERSION=2.60.1
-ARG PGBACKREST_SHA256=c6d8190fee982f0febdd2ca5ca112f83b4b0905ef9949e9cf64a46a6cc138026
+ARG PGBACKREST_VERSION=2.60.2
+ARG PGBACKREST_SHA256=eef41e7fdafb9259fcbc5ffe7353933b25fbf8ddcafff5ad6ad8d5d1281b3857
 RUN curl -fsSL --retry 5 --retry-all-errors -o /pgbackrest.tar.gz \
         "https://github.com/pgbackrest/pgbackrest/releases/download/release/${PGBACKREST_VERSION}/pgbackrest-${PGBACKREST_VERSION}.tar.gz" \
     && echo "${PGBACKREST_SHA256}  /pgbackrest.tar.gz" | sha256sum -c -
