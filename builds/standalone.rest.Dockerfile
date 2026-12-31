@@ -1,6 +1,6 @@
 # Runs the migrations, then the REST server, in one image for local development and tests.
 # A production deployment runs the rest.Dockerfile image after the migrations job instead.
-FROM docker.io/library/golang:1.27.4-alpine AS builder
+FROM docker.io/library/golang:1.27.5-alpine AS builder
 
 ENV CGO_ENABLED=0
 
@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -ldflags="-s -w" -trimpath -o /rest ./cmd/rest/ && \
     go build -ldflags="-s -w" -trimpath -o /migrations ./cmd/migrations/
 
-FROM docker.io/library/alpine:3.25.0
+FROM docker.io/library/alpine:3.25.1
 
 COPY --from=builder /rest /rest
 COPY --from=builder /migrations /migrations
