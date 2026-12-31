@@ -31,19 +31,20 @@ func TestPgPluginManifestSelect(t *testing.T) {
 
 			expect: &dao.PluginManifest{
 				PluginVersionKey: composer1100, Schema: []byte(pluginSchemaNext), Exports: []byte(pluginExports),
-				HasMigration: true, SchemaChecksum: pluginSchemaChecksum(pluginSchemaNext),
+				Links: []byte(pluginLinks), HasMigration: true, SchemaChecksum: pluginSchemaChecksum(pluginSchemaNext),
 				UIChecksum: pluginChecksum(pluginUI(composer1100)),
 				Proof:      new(pluginProof), APIKeyID: new(pluginAPIKeyID), PublishedAt: createdAt,
 			},
 		},
 		{
-			// A version published without a key carries no proof.
+			// A version published without a key carries no proof, and one that declares no rule an empty object.
 			name: "Success/NoMigration",
 
 			request: &dao.PluginManifestSelectRequest{PluginVersionKey: composer100},
 
 			expect: &dao.PluginManifest{
 				PluginVersionKey: composer100, Schema: []byte(pluginSchema), Exports: []byte(pluginExports),
+				Links:          []byte(noPluginLinks),
 				SchemaChecksum: pluginSchemaChecksum(pluginSchema), UIChecksum: pluginChecksum(pluginUI(composer100)),
 				PublishedAt: createdAt,
 			},
@@ -55,6 +56,7 @@ func TestPgPluginManifestSelect(t *testing.T) {
 
 			expect: &dao.PluginManifest{
 				PluginVersionKey: composer200Dev, Schema: []byte(pluginSchemaNext), Exports: []byte(pluginExports),
+				Links:          []byte(noPluginLinks),
 				SchemaChecksum: pluginSchemaChecksum(pluginSchemaNext),
 				UIChecksum:     pluginChecksum(pluginUI(composer200Dev)), PublishedAt: createdAt,
 			},

@@ -236,7 +236,7 @@ func TestPluginVersionPublish(t *testing.T) {
 	stored := func(changes ...func(request *dao.PluginVersionInsertRequest)) *dao.PluginVersionInsertRequest {
 		request := &dao.PluginVersionInsertRequest{
 			Plugin: "scenes-composer", Major: 1, Minor: 10,
-			Schema: json.RawMessage(schema), Exports: json.RawMessage(exports),
+			Schema: json.RawMessage(schema), Exports: json.RawMessage(exports), Links: json.RawMessage(`{}`),
 			UI: []byte(ui), Migration: []byte(migrate),
 			Languages: []dao.PluginVersionInsertLanguage{daoLanguage("en", english), daoLanguage("fr", french)},
 		}

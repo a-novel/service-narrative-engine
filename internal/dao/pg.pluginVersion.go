@@ -20,7 +20,7 @@ type PluginVersionKey struct {
 }
 
 // PluginVersion is one published version of a plugin. The registry never deletes one, and never changes its
-// schema, its exports or its modules.
+// schema, its exports, its rules or its modules.
 type PluginVersion struct {
 	bun.BaseModel `bun:"table:plugin_versions,alias:plugin_versions"`
 
@@ -30,6 +30,9 @@ type PluginVersion struct {
 	Schema json.RawMessage `bun:"schema,type:jsonb"`
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage `bun:"exports,type:jsonb"`
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// JSON object for a version that declares none.
+	Links json.RawMessage `bun:"links,type:jsonb"`
 	// Migration is the JavaScript module that brings content from the previous version to this one. Nil when
 	// the version needs none.
 	Migration []byte `bun:"migration"`

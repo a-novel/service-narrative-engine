@@ -1,8 +1,8 @@
 -- Each language of the request is stored whole, in place of the row the version held for it. A language the
 -- request leaves out keeps its row. The proof of a version covers its modules alone, so it stays valid under new
--- translations, and the schema, the exports and the modules of the version stay as they were published. The version
--- keeps the iat of the write. A version the registry lacks updates nothing, and its translations break their foreign
--- key.
+-- translations, and the schema, the exports, the rules and the modules of the version stay as they were published.
+-- The version keeps the iat of the write. A version the registry lacks updates nothing, and its translations break
+-- their foreign key.
 WITH
   version AS (
     UPDATE plugin_versions

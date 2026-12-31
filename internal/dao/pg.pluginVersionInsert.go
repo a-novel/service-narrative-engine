@@ -43,6 +43,9 @@ type PluginVersionInsertRequest struct {
 	Schema json.RawMessage
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// JSON object for a version that declares none.
+	Links json.RawMessage
 	// Migration is the JavaScript module that brings content from the previous version to this one. Nil when
 	// the version needs none.
 	Migration []byte
@@ -95,7 +98,7 @@ func (dao *PgPluginVersionInsert) Exec(ctx context.Context, request *PluginVersi
 	_, err = db.NewRaw(
 		pluginVersionInsertQuery,
 		request.Plugin, request.Major, request.Minor, request.Patch, request.Prerelease,
-		string(request.Schema), string(request.Exports), request.Migration, request.UI,
+		string(request.Schema), string(request.Exports), string(request.Links), request.Migration, request.UI,
 		request.Proof, request.APIKeyID, request.Now, request.IssuedAt,
 		bun.List(languages), bun.List(titles), bun.List(descriptions), bun.List(messages),
 	).Exec(ctx)

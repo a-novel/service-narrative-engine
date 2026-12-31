@@ -87,6 +87,10 @@ const (
 	pluginSchema     = `{"type": "object"}`
 	pluginSchemaNext = `{"type": "object", "required": ["beats"]}`
 	pluginExports    = `{"scenes": {"id": "/id", "select": "$.beats[*].scenes[*]"}}`
+	pluginLinks      = `{"order": {"rule": "sequence", ` +
+		`"steps": {"id": "/id", "select": "$.beats[*].scenes[*]", "target": "scenes"}}}`
+	// noPluginLinks is what a version that declares no rule stores.
+	noPluginLinks = `{}`
 
 	instanceContent     = `{"beats": []}`
 	instanceContentNext = `{"beats": [{"id": "a"}]}`
@@ -221,11 +225,12 @@ func pluginFixtures() fixtures {
 	version := func(key dao.PluginVersionKey, schema string, migration []byte) *dao.PluginVersion {
 		return &dao.PluginVersion{
 			PluginVersionKey: key, Schema: json.RawMessage(schema), Exports: json.RawMessage(pluginExports),
-			Migration: migration, UI: pluginUI(key), PublishedAt: createdAt,
+			Links: json.RawMessage(noPluginLinks), Migration: migration, UI: pluginUI(key), PublishedAt: createdAt,
 		}
 	}
 
 	signed := version(composer1100, pluginSchemaNext, pluginMigration(composer1100))
+	signed.Links = json.RawMessage(pluginLinks)
 	signed.Proof, signed.APIKeyID = new(pluginProof), new(pluginAPIKeyID)
 	signed.MessagesIssuedAt = new(pluginMessagesIssuedAt)
 
