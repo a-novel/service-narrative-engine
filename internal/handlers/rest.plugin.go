@@ -57,6 +57,9 @@ type PluginManifest struct {
 	Schema json.RawMessage `json:"schema"`
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage `json:"exports"`
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// object for a version that declares none.
+	Links json.RawMessage `json:"links"`
 	// HasMigration reports whether the version ships a migration module.
 	HasMigration bool `json:"hasMigration"`
 
@@ -81,6 +84,7 @@ func loadPluginManifest(manifest *core.PluginManifest) PluginManifest {
 		Version:        manifest.Version,
 		Schema:         manifest.Schema,
 		Exports:        manifest.Exports,
+		Links:          manifest.Links,
 		HasMigration:   manifest.HasMigration,
 		SchemaChecksum: manifest.SchemaChecksum,
 		UIChecksum:     manifest.UIChecksum,

@@ -28,7 +28,7 @@ const (
 const PluginLanguageEnglish = "en"
 
 // pluginDocumentBytes caps each JSON document of a version as the database stores it, with its numbers written
-// in full: its schema, its exports and the messages of a language. The tags of the requests that write one
+// in full: its schema, its exports, its rules and the messages of a language. The tags of the requests that write one
 // hold the document to the same cap as sent.
 const pluginDocumentBytes = 262144
 
@@ -66,6 +66,9 @@ type PluginManifest struct {
 	Schema json.RawMessage
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// JSON object for a version that declares none.
+	Links json.RawMessage
 	// HasMigration reports whether the version ships a migration module.
 	HasMigration bool
 

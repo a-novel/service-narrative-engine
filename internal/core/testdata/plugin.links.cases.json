@@ -1,0 +1,719 @@
+[
+  {
+    "name": "Success",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Success/NoRule",
+    "document": {}
+  },
+  {
+    "name": "Success/NoParts",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        }
+      }
+    }
+  },
+  {
+    "name": "Success/SeveralRules",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      },
+      "timeline": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.moments[*]",
+          "id": "/key",
+          "target": "Moments_2-b"
+        }
+      }
+    }
+  },
+  {
+    "name": "Success/AnyRelationship",
+    "document": {
+      "": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      },
+      "comes after/ça": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      },
+      "0": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Success/WholeContent",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$",
+          "id": "",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$",
+          "id": ""
+        }
+      }
+    }
+  },
+  {
+    "name": "Success/EveryMember",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$[*][*]._private",
+          "id": "/a~1b/c~0d",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.a_b[*].c9",
+          "id": "/"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/NotObject",
+    "refused": "links",
+    "document": []
+  },
+  {
+    "name": "Error/Null",
+    "refused": "links",
+    "document": null
+  },
+  {
+    "name": "Error/RuleNotObject",
+    "refused": "links[order]",
+    "document": {
+      "order": "sequence"
+    }
+  },
+  {
+    "name": "Error/RuleNull",
+    "refused": "links[order]",
+    "document": {
+      "order": null
+    }
+  },
+  {
+    "name": "Error/KindUnknown",
+    "refused": "links[order].rule",
+    "document": {
+      "order": {
+        "rule": "graph",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/KindOtherCase",
+    "refused": "links[order].rule",
+    "document": {
+      "order": {
+        "rule": "Sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/KindNotString",
+    "refused": "links[order].rule",
+    "document": {
+      "order": {
+        "rule": 1,
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/KindMissing",
+    "refused": "links[order].rule",
+    "document": {
+      "order": {
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/StepsMissing",
+    "refused": "links[order].steps",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/StepsNotObject",
+    "refused": "links[order].steps",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": [
+          {
+            "select": "$.beats[*].scenes[*]",
+            "id": "/id",
+            "target": "scenes"
+          }
+        ],
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PartsNull",
+    "refused": "links[order].parts",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": null
+      }
+    }
+  },
+  {
+    "name": "Error/PartsNotObject",
+    "refused": "links[order].parts",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": "$.cells[*]"
+      }
+    }
+  },
+  {
+    "name": "Error/UnknownMember",
+    "refused": "links[order].label",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        },
+        "label": "/title"
+      }
+    }
+  },
+  {
+    "name": "Error/MemberOtherCase",
+    "refused": "links[order].Rule",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        },
+        "Rule": "sequence"
+      }
+    }
+  },
+  {
+    "name": "Error/UnknownMemberOfSteps",
+    "refused": "links[order].steps.label",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes",
+          "label": "/title"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/UnknownMemberOfParts",
+    "refused": "links[order].parts.target",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer",
+          "target": "cells"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/StepsWithoutSelect",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/StepsWithoutID",
+    "refused": "links[order].steps.id",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/StepsWithoutTarget",
+    "refused": "links[order].steps.target",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PartsWithoutSelect",
+    "refused": "links[order].parts.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PartsWithoutID",
+    "refused": "links[order].parts.id",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/TargetWithSlash",
+    "refused": "links[order].steps.target",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "beats/scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/TargetFromDigit",
+    "refused": "links[order].steps.target",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "1scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/TargetEmpty",
+    "refused": "links[order].steps.target",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": ""
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectWithoutRoot",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "beats[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectByIndex",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[0].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectByFilter",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[?@.done].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectDescendants",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$..scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectQuotedName",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$['beats'][*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectTrailingNewline",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*]\n",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SelectNotString",
+    "refused": "links[order].steps.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": ["$.beats[*]"],
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PartsSelectOutsideSubset",
+    "refused": "links[order].parts.select",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$..cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PointerWithoutSlash",
+    "refused": "links[order].steps.id",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/PointerBadEscape",
+    "refused": "links[order].parts.id",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/a~2b"
+        }
+      }
+    }
+  },
+  {
+    "name": "Error/SecondRule",
+    "refused": "links[timeline].rule",
+    "document": {
+      "order": {
+        "rule": "sequence",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      },
+      "timeline": {
+        "rule": "graph",
+        "steps": {
+          "select": "$.beats[*].scenes[*]",
+          "id": "/id",
+          "target": "scenes"
+        },
+        "parts": {
+          "select": "$.cells[*]",
+          "id": "/layer"
+        }
+      }
+    }
+  }
+]

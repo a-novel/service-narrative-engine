@@ -33,6 +33,9 @@ type RestPluginVersionPublishRequest struct {
 	Schema json.RawMessage `json:"schema"`
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage `json:"exports"`
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship. Nil when
+	// the version declares none.
+	Links json.RawMessage `json:"links"`
 	// UI is the source of the JavaScript module that renders the plugin.
 	UI string `json:"ui"`
 	// Migration is the source of the JavaScript module that brings content from the previous version to this
@@ -85,6 +88,7 @@ func (handler *RestPluginVersionPublish) ServeHTTP(w http.ResponseWriter, r *htt
 		Version:   request.Version,
 		Schema:    request.Schema,
 		Exports:   request.Exports,
+		Links:     request.Links,
 		UI:        []byte(request.UI),
 		Languages: loadPluginTranslations(request.Languages),
 		Proof:     request.Proof,

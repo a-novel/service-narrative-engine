@@ -497,30 +497,104 @@ func appendPluginSubschemas(pending []any, schema map[string]any) []any {
 	return pending
 }
 
-// pluginExportNamePattern matches the name of an export. A link addresses an item as "<export>/<id>", so a
-// name holds no slash.
-var pluginExportNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+// jsonShape is the shape of a JSON value: an object that holds members and no other, or a string.
+type jsonShape struct {
+	// members holds the shape of each member of an object. Nil for a string.
+	members map[string]jsonShape
+	// optional marks a member its object may leave out.
+	optional bool
 
-// pluginExportSelectPattern matches the path to the items of an export in the content: "$", then member
-// names and "[*]", a subset of JSONPath (RFC 9535).
-var pluginExportSelectPattern = regexp.MustCompile(`^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$`)
-
-// pluginExportMembers maps each member of an export, one named list of linkable items, to the pattern its
-// value follows. An export holds every one of them as a string, and no other member.
-var pluginExportMembers = map[string]*regexp.Regexp{
-	// The translation key of the export's display name, which follows no pattern.
-	"name": nil,
-	// The path to the exported items.
-	"select": pluginExportSelectPattern,
-	// The JSON Pointer to the identifier inside each item.
-	"id": jsonPointerPattern,
-	// The JSON Pointer to the label inside each item.
-	"label": jsonPointerPattern,
+	// pattern is what a string matches. Nil when it follows none.
+	pattern *regexp.Regexp
 }
 
+// broken returns the first place where a JSON value breaks the shape, as a path from the value such as
+// ".steps.id", and false when the value follows it.
+func (shape jsonShape) broken(value any) (string, bool) {
+	if shape.members == nil {
+		text, isString := value.(string)
+
+		return "", !isString || (shape.pattern != nil && !shape.pattern.MatchString(text))
+	}
+
+	object, isObject := value.(map[string]any)
+	if !isObject {
+		return "", true
+	}
+
+	// Go randomizes the order of a map, and the first broken member is the one reported.
+	for _, name := range slices.Sorted(maps.Keys(object)) {
+		if _, known := shape.members[name]; !known {
+			return "." + name, true
+		}
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(shape.members)) {
+		member := shape.members[name]
+
+		held, isHeld := object[name]
+		if !isHeld && member.optional {
+			continue
+		}
+
+		if place, broken := member.broken(held); broken {
+			return "." + name + place, true
+		}
+	}
+
+	return "", false
+}
+
+// pluginTargetPattern matches the name items are addressed under, the name of an export among them. A link
+// addresses an item as "<name>/<id>", so a name holds no slash.
+var pluginTargetPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
+
+// pluginPathPattern matches the path to items in the content: "$", then member names and "[*]", a subset of
+// JSONPath (RFC 9535).
+var pluginPathPattern = regexp.MustCompile(`^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$`)
+
+// pluginSelectMember names the member that holds the path to items, in an export and in a rule.
+const pluginSelectMember = "select"
+
+// pluginExportShape is the shape of an export, one named list of linkable items.
+var pluginExportShape = jsonShape{members: map[string]jsonShape{
+	// The translation key of the export's display name.
+	"name": {},
+	// The path to the exported items.
+	pluginSelectMember: {pattern: pluginPathPattern},
+	// The JSON Pointer to the identifier inside each item.
+	"id": {pattern: jsonPointerPattern},
+	// The JSON Pointer to the label inside each item.
+	"label": {pattern: jsonPointerPattern},
+}}
+
+// pluginRuleShape is the shape of a rule, which derives dynamic links from the content of an instance.
+var pluginRuleShape = jsonShape{members: map[string]jsonShape{
+	// The kind of the rule, from a closed list. A sequence orders its steps as the arrays of the content hold
+	// them.
+	"rule": {pattern: regexp.MustCompile(`^sequence$`)},
+	// The items the rule orders.
+	"steps": {members: map[string]jsonShape{
+		// The path to the steps. Its "[*]" reaches the items of an array alone, since an object keeps its
+		// members in no order: a host that reads the content skips the steps an object holds.
+		pluginSelectMember: {pattern: pluginPathPattern},
+		// The JSON Pointer to the identifier inside each step.
+		"id": {pattern: jsonPointerPattern},
+		// The name the steps are addressed under.
+		"target": {pattern: pluginTargetPattern},
+	}},
+	// The items inside each step, addressed under it.
+	"parts": {optional: true, members: map[string]jsonShape{
+		// The path to the parts, from their step.
+		pluginSelectMember: {pattern: pluginPathPattern},
+		// The JSON Pointer to the identifier inside each part.
+		"id": {pattern: jsonPointerPattern},
+	}},
+}}
+
 // validatePluginExports reports whether a JSON document holds the exports of a plugin, the lists of linkable
-// items an instance exposes: a JSON object that maps each name [pluginExportNamePattern] matches to an export
-// [pluginExportAllowed] accepts. The package registers it as the "pluginexports" struct tag.
+// items an instance exposes: a JSON object that maps each name [pluginTargetPattern] matches to an export of
+// [pluginExportShape]. The package registers it as the "pluginexports" struct tag.
 func validatePluginExports(fl validator.FieldLevel) bool {
 	var exports map[string]any
 
@@ -530,25 +604,8 @@ func validatePluginExports(fl validator.FieldLevel) bool {
 	}
 
 	for name, export := range exports {
-		if !pluginExportNamePattern.MatchString(name) || !pluginExportAllowed(export) {
-			return false
-		}
-	}
-
-	return true
-}
-
-// pluginExportAllowed reports whether a JSON value is one export of a plugin: an object that holds each of
-// [pluginExportMembers] as a string its pattern matches, and no other member.
-func pluginExportAllowed(value any) bool {
-	export, ok := value.(map[string]any)
-	if !ok || len(export) != len(pluginExportMembers) {
-		return false
-	}
-
-	for member, pattern := range pluginExportMembers {
-		text, isString := export[member].(string)
-		if !isString || (pattern != nil && !pattern.MatchString(text)) {
+		_, broken := pluginExportShape.broken(export)
+		if broken || !pluginTargetPattern.MatchString(name) {
 			return false
 		}
 	}
@@ -612,6 +669,9 @@ const (
 	ruleUnique = "unique"
 	// rulePluginPublished refuses a version of a plugin the registry does not hold.
 	rulePluginPublished = "pluginpublished"
+	// rulePluginLinks refuses the rules of a version that do not have their shape, or that address the items of an
+	// export and select others.
+	rulePluginLinks = "pluginlinks"
 	// rulePluginProof refuses a proof that does not vouch for its version.
 	rulePluginProof = "pluginproof"
 )

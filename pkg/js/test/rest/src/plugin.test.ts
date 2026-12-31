@@ -156,10 +156,10 @@ describe("pluginVersionPublish", () => {
   });
 
   it("returns 400 for a member the registry does not know, and stores nothing", async () => {
-    // The link rules of a manifest, which the registry does not store yet.
-    const withLinks = { ...versionOf("4.0.0"), links: { items: [] } };
+    // The member a manifest reserves, which the registry does not store.
+    const withReserved = { ...versionOf("4.0.0"), aiSchema: { type: "object" } };
 
-    await expectStatus(publish(withLinks), 400);
+    await expectStatus(publish(withReserved), 400);
     await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "4.0.0" }), 404);
   });
 });

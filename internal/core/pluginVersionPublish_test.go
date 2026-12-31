@@ -35,6 +35,12 @@ import (
 //go:embed testdata/plugin.exports.cases.json
 var pluginExportsCases []byte
 
+// pluginLinksCases holds the documents the rules of a version accept or refuse, each refused one with its place in
+// the body. The JS client's tests run the same file, so both validators agree on every case.
+//
+//go:embed testdata/plugin.links.cases.json
+var pluginLinksCases []byte
+
 // The caps of a published version: 1 MiB for the UI module, 256 KiB for each other document, and 4096
 // characters for the proof.
 const (
@@ -324,6 +330,26 @@ func TestPluginVersionPublish(t *testing.T) {
 		return func(request *core.PluginVersionPublishRequest) { request.Schema = json.RawMessage(schema) }
 	}
 
+	withLinks := func(links string) func(request *core.PluginVersionPublishRequest) {
+		return func(request *core.PluginVersionPublishRequest) { request.Links = json.RawMessage(links) }
+	}
+
+	// sceneLinks returns a rule that addresses its steps under target.
+	sceneLinks := func(selector, id, target string) string {
+		return `{"order": {"rule": "sequence", "steps": {"select": "` + selector + `", "id": "` + id +
+			`", "target": "` + target + `"}}}`
+	}
+
+	// JSON lets an object repeat a member. The last value counts, as the database reads it.
+	const (
+		repeatedLinks = `{"order": {"rule": "sequence", "steps": 5, "steps": {
+			"select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "target": "scenes"
+		}}}`
+		repeatedExports = `{"scenes": {
+			"name": "exports.scenes", "select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title"
+		}}`
+	)
+
 	withEnglish := func(change func(english *core.PluginTranslation)) func(*core.PluginVersionPublishRequest) {
 		return func(request *core.PluginVersionPublishRequest) {
 			changed := english
@@ -427,6 +453,47 @@ func TestPluginVersionPublish(t *testing.T) {
 			request: valid(func(request *core.PluginVersionPublishRequest) { request.Exports = json.RawMessage(`{}`) }),
 
 			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) { request.Exports = json.RawMessage(`{}`) }),
+		},
+		{
+			name: "Success/Links",
+
+			request: valid(withLinks(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))
+			}),
+		},
+		{
+			// Steps under a name no export has select what they want.
+			name: "Success/Links/TargetNoExport",
+
+			request: valid(withLinks(sceneLinks("$.beats[*]", "/key", "beats"))),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*]", "/key", "beats"))
+			}),
+		},
+		{
+			name: "Success/Links/RepeatedMember",
+
+			request: valid(withLinks(repeatedLinks)),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(repeatedLinks)
+			}),
+		},
+		{
+			name: "Success/Links/RepeatedExportMember",
+
+			request: valid(
+				withLinks(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes")),
+				func(request *core.PluginVersionPublishRequest) { request.Exports = json.RawMessage(repeatedExports) },
+			),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))
+				request.Exports = json.RawMessage(repeatedExports)
+			}),
 		},
 		{
 			name: "Success/LargestModules",
@@ -658,6 +725,26 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("Exports/NotJSON", "Exports", "pluginexports", func(request *core.PluginVersionPublishRequest) {
 			request.Exports = json.RawMessage(`{"scenes":`)
 		}),
+
+		// Under the name of an export, the steps are the items of that export. The shared cases of the rules, below,
+		// cover the shape of a rule.
+		unstorable("Links/TargetExportOtherSelect", "links[order].steps.select", "pluginlinks", withLinks(
+			sceneLinks("$.beats[*]", "/id", "scenes"),
+		)),
+		unstorable("Links/TargetExportOtherID", "links[order].steps.id", "pluginlinks", withLinks(
+			sceneLinks("$.beats[*].scenes[*]", "/key", "scenes"),
+		)),
+		// The first value is the one of the export, and the last one counts.
+		unstorable("Links/RepeatedMember", "links[order].steps.select", "pluginlinks", withLinks(
+			`{"order": {"rule": "sequence", "steps": {
+				"select": "$.beats[*].scenes[*]", "select": "$.beats[*]", "id": "/id", "target": "scenes"
+			}}}`,
+		)),
+		unstorable("Links/TooLarge", "links", "maxbytes", func(request *core.PluginVersionPublishRequest) {
+			request.Links = document(pluginDocumentBytesMax + 1)
+		}),
+		unstorable("Links/NotJSON", "links", "json", withLinks(`{"order":`)),
+		unstorable("Links/Unstorable", "links", "nonul", withLinks(`{"a\u0000b": {}}`)),
 
 		invalid("UI/Missing", "UI", "required", func(request *core.PluginVersionPublishRequest) {
 			request.UI = nil
@@ -1003,6 +1090,36 @@ func TestPluginVersionPublish(t *testing.T) {
 			})
 		} else {
 			shared.expectErr, shared.expectField, shared.expectRule = core.ErrInvalidRequest, "Exports", "pluginexports"
+		}
+
+		testCases = append(testCases, shared)
+	}
+
+	// The shared cases of the rules do too. Their version has no export, so no step takes the name of one.
+	var linksCases []struct {
+		Name     string          `json:"name"`
+		Refused  string          `json:"refused"`
+		Document json.RawMessage `json:"document"`
+	}
+
+	require.NoError(t, json.Unmarshal(pluginLinksCases, &linksCases))
+	require.NotEmpty(t, linksCases)
+
+	for _, linksCase := range linksCases {
+		shared := testCase{
+			name: "Links/" + linksCase.Name,
+			request: valid(func(request *core.PluginVersionPublishRequest) {
+				request.Exports, request.Links = json.RawMessage(`{}`), linksCase.Document
+			}),
+		}
+
+		if linksCase.Refused == "" {
+			shared.daoRequest = stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Exports, request.Links = json.RawMessage(`{}`), linksCase.Document
+			})
+		} else {
+			shared.expectErr = core.ErrInvalidRequest
+			shared.expectRefused = &core.FieldError{Path: linksCase.Refused, Rule: "pluginlinks"}
 		}
 
 		testCases = append(testCases, shared)

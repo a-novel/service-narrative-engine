@@ -32,6 +32,7 @@ func TestRestPluginVersionPublish(t *testing.T) {
 	const (
 		schema   = `{"type": "object", "default": {"beats": []}}`
 		exports  = `{"scenes": {"name": "exports.scenes", "select": "$.beats[*]", "id": "/id", "label": "/title"}}`
+		links    = `{"order": {"rule": "sequence", "steps": {"select": "$.beats[*]", "id": "/id", "target": "scenes"}}}`
 		messages = `{"exports": {"scenes": "Scenes"}}`
 		ui       = "export default { mount() {} };"
 		migrate  = "export default (content) => ({ migrated: content });"
@@ -158,6 +159,30 @@ func TestRestPluginVersionPublish(t *testing.T) {
 			expectLocation: "/v1/plugin/version?plugin=scenes-composer&version=1.10.0",
 		},
 		{
+			name: "Success/Links",
+
+			body: `{` + version + `, "links": ` + links + `, "migration": "` + migrate + `", "languages": {` + english +
+				`, ` + french + `}}`,
+
+			serviceRequest: published(func(request *core.PluginVersionPublishRequest) { request.Links = []byte(links) }),
+
+			expectStatus:   http.StatusCreated,
+			expectLocation: "/v1/plugin/version?plugin=scenes-composer&version=1.10.0",
+		},
+		{
+			// Null rules are not absent ones: the service refuses them.
+			name: "Error/NullLinks",
+
+			body: `{` + version + `, "links": null, "migration": "` + migrate + `", "languages": {` + english + `, ` +
+				french + `}}`,
+
+			serviceRequest: published(func(request *core.PluginVersionPublishRequest) { request.Links = []byte("null") }),
+			serviceErr:     &core.FieldError{Path: "links", Rule: "pluginlinks"},
+
+			expectStatus:   http.StatusUnprocessableEntity,
+			expectResponse: invalidFieldsProblem(map[string]any{"links": "pluginlinks"}),
+		},
+		{
 			// The service decides what a version lacks: the handler hands over what the body holds.
 			name: "Success/EmptyBody",
 
@@ -189,7 +214,7 @@ func TestRestPluginVersionPublish(t *testing.T) {
 			// it, the version would lack it for good. Nothing reaches the service.
 			name: "Error/UnknownMember",
 
-			body: `{` + version + `, "languages": {` + english + `}, "links": {"scenes": []}}`,
+			body: `{` + version + `, "languages": {` + english + `}, "aiSchema": {"type": "object"}}`,
 
 			expectStatus: http.StatusBadRequest,
 		},
