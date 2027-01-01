@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"time"
 
@@ -45,9 +44,9 @@ type PluginVersionPublishRequest struct {
 	// JSON object as their value: any other keyword with one, as a custom annotation, is refused. Each keyword
 	// of [pluginSchemaValues] holds a value of its type, as "required" holds a list of names, and "$schema",
 	// at the root alone, names draft 2020-12. A "pattern" is not compiled.
-	Schema json.RawMessage `validate:"required,maxbytes=262144,pluginschema"`
+	Schema json.RawMessage `validate:"required,maxbytes=262144"`
 	// Exports holds the lists of linkable items an instance exposes, by name, in 256 KiB at most.
-	Exports json.RawMessage `validate:"required,maxbytes=262144,pluginexports"`
+	Exports json.RawMessage `validate:"required,maxbytes=262144"`
 	// Links holds the rules that derive dynamic links from the content of an instance, by relationship, in 256
 	// KiB at most. Nil when the version declares none.
 	Links json.RawMessage
@@ -155,19 +154,26 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 	return nil
 }
 
-// checkPluginDocuments returns a [FieldError] unless the database stores each JSON document of a version as it
-// is, within [pluginDocumentBytes]: its schema, its exports, its rules and the messages of each language. It also
-// checks the shape of the rules, which no tag does. A version caps no depth of its own: the standard library reads
-// no document past its own limit.
+// checkPluginDocuments returns a [FieldError] at the first JSON document of a version that breaks a rule: its schema,
+// its exports, its rules and the messages of each language. [checkPluginDocument] takes each one before its shape is
+// read, since reading a repeated name keeps one of its values and hides the other.
 func checkPluginDocuments(request *PluginVersionPublishRequest) error {
-	err := checkDocument("schema", request.Schema, pluginDocumentBytes, math.MaxInt)
+	err := checkPluginDocument("schema", request.Schema)
 	if err != nil {
 		return err
 	}
 
-	err = checkDocument("exports", request.Exports, pluginDocumentBytes, math.MaxInt)
+	if !isPluginSchema(request.Schema) {
+		return &FieldError{Path: "schema", Rule: rulePluginSchema}
+	}
+
+	err = checkPluginDocument("exports", request.Exports)
 	if err != nil {
 		return err
+	}
+
+	if !isPluginExports(request.Exports) {
+		return &FieldError{Path: "exports", Rule: rulePluginExports}
 	}
 
 	if request.Links != nil {
@@ -184,7 +190,7 @@ func checkPluginDocuments(request *PluginVersionPublishRequest) error {
 // holds them, an object of rules by relationship, or a rule out of [pluginRuleShape]. A relationship is any text.
 // The registry reads no content, so whether a rule finds its steps in one is the host's to check.
 func checkPluginLinks(links, exports json.RawMessage) error {
-	err := checkDocument("links", links, pluginDocumentBytes, math.MaxInt)
+	err := checkPluginDocument("links", links)
 	if err != nil {
 		return err
 	}
@@ -214,8 +220,6 @@ func checkPluginLinks(links, exports json.RawMessage) error {
 // export and select other items than it. One address then means one item, whichever way a host reads it. It takes
 // rules and exports that already have their shape.
 func checkPluginLinkTargets(rules map[string]any, exports json.RawMessage) error {
-	// A document may repeat a member, and its last value counts. A struct would read each value, and refuse a first
-	// one of another type.
 	var exported map[string]any
 
 	err := json.Unmarshal(exports, &exported)

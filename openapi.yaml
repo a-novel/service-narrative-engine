@@ -977,7 +977,7 @@ paths:
         counts 405. The server also refuses with 422 what PostgreSQL does not store: the NUL character (`\u0000`) in a
         title, a description or a string of these documents, half of a surrogate pair (`\ud83d` without its
         `\ude00`) in a string of these documents, and a number of more than 16383 digits, its exponent written
-        out.
+        out. An object of these documents that repeats a name answers 422 too (RFC 7493, section 2.3).
 
         It writes a version, so each API key sends it 2 requests a minute and 5 in 15 minutes by default, on
         top of the rate of every route. One more answers 429 with `Retry-After`. Every request the key signed
@@ -1135,8 +1135,8 @@ paths:
 
         Each language follows the rules `POST /v1/plugin/version` gives it: a title and a description that are
         not blank, of 262144 characters at most, and `messages` held to their 256 KiB as PostgreSQL stores
-        them, without what PostgreSQL does not store. A language that breaks one answers 422 naming its field,
-        such as `languages[fr].title`, and nothing is stored.
+        them, without what PostgreSQL does not store and without an object that repeats a name. A language that
+        breaks one answers 422 naming its field, such as `languages[fr].title`, and nothing is stored.
 
         The route takes no session. Its caller signs a request token in the scope
         `narrative:plugin:messages:write`, as the `APIKey` security scheme describes, and the server answers 401
@@ -1843,9 +1843,10 @@ components:
                 `nolonesurrogate` for half of a surrogate pair in a string, `maxdigits` for a number of more
                 than 16383 digits.
 
-                The routes of a plugin publisher name three more: `pluginproof` for a proof that does not vouch
-                for its version, `pluginpublished` for a version the registry does not hold, and `unique` for a
-                place of a list that names what an earlier place names.
+                The routes of a plugin publisher name four more: `pluginproof` for a proof that does not vouch
+                for its version, `pluginpublished` for a version the registry does not hold, `unique` for a
+                place of a list that names what an earlier place names, and `uniquenames` for a document of a
+                version with an object that repeats a name.
               additionalProperties:
                 type: string
               examples:

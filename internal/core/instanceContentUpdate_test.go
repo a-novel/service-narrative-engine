@@ -155,6 +155,18 @@ func TestInstanceContentUpdate(t *testing.T) {
 			expect: coreDescriptor(),
 		},
 		{
+			// Only the documents of a plugin version refuse a repeated name. The database keeps its last value.
+			name: "Success/RepeatedName",
+
+			request: withContent(`{"a":1,"a":2}`),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
 			// The database stores 1e60 as 61 digits, which this document of 4 bytes brings to the cap.
 			name: "Success/MostBytesStored",
 

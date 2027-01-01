@@ -233,15 +233,34 @@ func checkPluginLanguages(languages map[string]PluginTranslation) error {
 	return nil
 }
 
-// checkPluginTranslations returns a [FieldError] unless the database stores the messages of each language as
-// they are, within [pluginDocumentBytes]. The messages cap no depth of their own: their tags already refused
-// what the standard library does not read.
+// checkPluginDocument returns a [FieldError] at path unless the database stores a JSON document of a version as it
+// is, within [pluginDocumentBytes], and no object of the document repeats a name (RFC 7493, section 2.3). JSON only
+// advises unique names (RFC 8259, section 4), and readers disagree on which value of a repeated one counts.
+//
+// The document caps no depth of its own: the standard library reads none past its own limit.
+func checkPluginDocument(path string, document json.RawMessage) error {
+	err := checkDocument(path, document, pluginDocumentBytes, math.MaxInt)
+	if err != nil {
+		return err
+	}
+
+	// checkDocument has checked the syntax, the UTF-8 and the surrogate pairs, so a repeated name is the only fault
+	// IsValid can find here.
+	if !document.IsValid() {
+		return &FieldError{Path: path, Rule: ruleUniqueNames}
+	}
+
+	return nil
+}
+
+// checkPluginTranslations returns a [FieldError] at the messages of the first language [checkPluginDocument]
+// refuses.
 func checkPluginTranslations(languages map[string]PluginTranslation) error {
 	// Go randomizes the order of a map, and the first refused language is the one reported.
 	for _, language := range slices.Sorted(maps.Keys(languages)) {
 		path := "languages[" + language + "].messages"
 
-		err := checkDocument(path, languages[language].Messages, pluginDocumentBytes, math.MaxInt)
+		err := checkPluginDocument(path, languages[language].Messages)
 		if err != nil {
 			return err
 		}

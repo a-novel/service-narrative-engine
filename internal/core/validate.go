@@ -121,7 +121,7 @@ var pluginSchemaObjectKeywords = slices.Concat(
 // they hold. Draft 2020-12 lacks the two recursive ones, some validators lack the two dynamic ones, and
 // validators disagree on formats. "$schema" declares a dialect, and "$id", and "id" before draft 2020-12,
 // name a schema and move the base a "$ref" resolves against: only the root may hold one of the three, and
-// [validatePluginSchema] reads the root without them. Draft 2020-12 dropped the last three, which held
+// [isPluginSchema] reads the root without them. Draft 2020-12 dropped the last three, which held
 // subschemas, and a validator may still apply them.
 var pluginSchemaRefused = []string{
 	"$dynamicRef", "$dynamicAnchor", "$recursiveRef", "$recursiveAnchor", "format", "$schema", "$id", "id",
@@ -175,20 +175,19 @@ var pluginSchemaNames = map[string]*regexp.Regexp{
 	"$anchor": regexp.MustCompile(`^[A-Za-z_][-A-Za-z0-9._]*$`),
 }
 
-// validatePluginSchema reports whether a JSON document is a schema every host of a plugin reads alike: a JSON
+// isPluginSchema reports whether a JSON document is a schema every host of a plugin reads alike: a JSON
 // object whose subschemas use no keyword of [pluginSchemaRefused], hold their own subschemas in the shape
 // JSON Schema 2020-12 gives each keyword and no other JSON object but data, hold each keyword of
 // [pluginSchemaValues] with a value of its type, each have an "$anchor" of their own or none, and reference
-// the schema or one of its subschemas alone, as [pluginReferenceResolves] tells. The package registers it as
-// the "pluginschema" struct tag.
+// the schema or one of its subschemas alone, as [pluginReferenceResolves] tells.
 //
 // It reads the subschemas by keyword, so a property named after a keyword, or the content of a default, is
 // never read as a schema. No "$ref" names either: a host would read as a schema what this check skipped. It
 // does not compile the schema: this validator reads a pattern as RE2, where a host reads it as ECMAScript.
-func validatePluginSchema(fl validator.FieldLevel) bool {
+func isPluginSchema(document json.RawMessage) bool {
 	var schema map[string]any
 
-	err := json.Unmarshal(fl.Field().Bytes(), &schema)
+	err := json.Unmarshal(document, &schema)
 	if err != nil || schema == nil {
 		return false
 	}
@@ -256,7 +255,7 @@ func validatePluginSchema(fl validator.FieldLevel) bool {
 }
 
 // pluginSubschemaAllowed reports whether one subschema of a plugin's schema, its own subschemas aside, keeps
-// to what [validatePluginSchema] allows. Its "$ref" and its "$anchor" follow [pluginSchemaNames], and
+// to what [isPluginSchema] allows. Its "$ref" and its "$anchor" follow [pluginSchemaNames], and
 // [pluginReferenceResolves] checks what the "$ref" names.
 func pluginSubschemaAllowed(subschema map[string]any) bool {
 	for keyword, pattern := range pluginSchemaNames {
@@ -280,10 +279,10 @@ func pluginSubschemaAllowed(subschema map[string]any) bool {
 	return pluginSubschemaShaped(subschema)
 }
 
-// pluginSubschemaShaped reports whether the keywords of one subschema hold the shapes [validatePluginSchema]
+// pluginSubschemaShaped reports whether the keywords of one subschema hold the shapes [isPluginSchema]
 // allows: a JSON object under a keyword of [pluginSchemaObjectKeywords] alone, a value of its type under a
 // keyword of [pluginSchemaValues], and several subschemas as a list of one at least, or by name.
-// [validatePluginSchema] reads each of those subschemas in its turn.
+// [isPluginSchema] reads each of those subschemas in its turn.
 func pluginSubschemaShaped(subschema map[string]any) bool {
 	for keyword, value := range subschema {
 		if _, isObject := value.(map[string]any); isObject && !slices.Contains(pluginSchemaObjectKeywords, keyword) {
@@ -412,7 +411,7 @@ func pluginReferenceResolves(schema map[string]any, anchors map[string]struct{},
 type pluginSubschemasByName map[string]any
 
 // pluginSubschemaAt reports whether a JSON Pointer leads from the schema of a plugin to one of its subschemas,
-// or is empty and names the schema. [validatePluginSchema] calls it once its walk has held each keyword to
+// or is empty and names the schema. [isPluginSchema] calls it once its walk has held each keyword to
 // its shape, so a list on the way is the value of a keyword of [pluginSchemaListKeywords].
 //
 // It follows the pointer through the schema from the root, and keeps no pointer for each subschema: a schema
@@ -477,7 +476,7 @@ func pluginKeywordSubschemas(subschema map[string]any, keyword string) any {
 }
 
 // appendPluginSubschemas appends to pending what a schema holds under its own keywords: one value, each
-// item of a list, or each value of the names. [validatePluginSchema] refuses any of them that is no subschema
+// item of a list, or each value of the names. [isPluginSchema] refuses any of them that is no subschema
 // once it reads it.
 func appendPluginSubschemas(pending []any, schema map[string]any) []any {
 	for _, keyword := range pluginSchemaKeywords {
@@ -601,13 +600,13 @@ var pluginRuleShape = jsonShape{members: map[string]jsonShape{
 	}},
 }}
 
-// validatePluginExports reports whether a JSON document holds the exports of a plugin, the lists of linkable
-// items an instance exposes: a JSON object that maps each name [pluginTargetPattern] matches to an export of
-// [pluginExportShape]. The package registers it as the "pluginexports" struct tag.
-func validatePluginExports(fl validator.FieldLevel) bool {
+// isPluginExports reports whether a JSON document holds the exports of a plugin, the lists of linkable items an
+// instance exposes: a JSON object that maps each name [pluginTargetPattern] matches to an export of
+// [pluginExportShape].
+func isPluginExports(document json.RawMessage) bool {
 	var exports map[string]any
 
-	err := json.Unmarshal(fl.Field().Bytes(), &exports)
+	err := json.Unmarshal(document, &exports)
 	if err != nil || exports == nil {
 		return false
 	}
@@ -648,7 +647,7 @@ func validateJSONObject(fl validator.FieldLevel) bool {
 }
 
 // validateMaxBytes reports whether a JSON document takes at most as many bytes as the tag says, as the database
-// stores it. The package registers it as the "maxbytes" struct tag, for the tags after it to decode none past the cap.
+// stores it. The package registers it as the "maxbytes" struct tag, so that no check after it decodes one past the cap.
 func validateMaxBytes(fl validator.FieldLevel) bool {
 	bytesMax, err := strconv.Atoi(fl.Param())
 
@@ -680,10 +679,16 @@ const (
 	ruleNoLoneSurrogate = "nolonesurrogate"
 	// rulePluginLanguage refuses a name of translations that is not a language in its one spelling.
 	rulePluginLanguage = "pluginlanguage"
+	// ruleUniqueNames refuses a document of a plugin version with an object that repeats a name.
+	ruleUniqueNames = "uniquenames"
 	// ruleUnique refuses an item of a list that names what an earlier item names.
 	ruleUnique = "unique"
 	// rulePluginPublished refuses a version of a plugin the registry does not hold.
 	rulePluginPublished = "pluginpublished"
+	// rulePluginSchema refuses a schema [isPluginSchema] does not allow.
+	rulePluginSchema = "pluginschema"
+	// rulePluginExports refuses exports that do not have their shape.
+	rulePluginExports = "pluginexports"
 	// rulePluginLinks refuses the rules of a version that do not have their shape, or that address the items of an
 	// export and select others.
 	rulePluginLinks = "pluginlinks"
@@ -928,8 +933,6 @@ func init() {
 		"instant":       validateInstant,
 		"pluginversion": validatePluginVersion,
 		"pluginmodule":  inSet([]PluginModuleKind{PluginModuleUI, PluginModuleMigration}),
-		"pluginschema":  validatePluginSchema,
-		"pluginexports": validatePluginExports,
 		"pluginenglish": validatePluginEnglish,
 		"jsonobject":    validateJSONObject,
 		ruleNoNul:       validateNoNul,
