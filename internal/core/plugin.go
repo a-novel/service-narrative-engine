@@ -244,8 +244,8 @@ func checkPluginDocument(path string, document json.RawMessage) error {
 		return err
 	}
 
-	// IsValid holds a document to the whole of RFC 7493. checkDocument already named any other fault, so what is
-	// left is a repeated name.
+	// checkDocument has checked the syntax, the UTF-8 and the surrogate pairs, so a repeated name is the only fault
+	// IsValid can find here.
 	if !document.IsValid() {
 		return &FieldError{Path: path, Rule: ruleUniqueNames}
 	}

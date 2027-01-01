@@ -44,9 +44,9 @@ type PluginVersionPublishRequest struct {
 	// JSON object as their value: any other keyword with one, as a custom annotation, is refused. Each keyword
 	// of [pluginSchemaValues] holds a value of its type, as "required" holds a list of names, and "$schema",
 	// at the root alone, names draft 2020-12. A "pattern" is not compiled.
-	Schema json.RawMessage `validate:"required,maxbytes=262144,pluginschema"`
+	Schema json.RawMessage `validate:"required,maxbytes=262144"`
 	// Exports holds the lists of linkable items an instance exposes, by name, in 256 KiB at most.
-	Exports json.RawMessage `validate:"required,maxbytes=262144,pluginexports"`
+	Exports json.RawMessage `validate:"required,maxbytes=262144"`
 	// Links holds the rules that derive dynamic links from the content of an instance, by relationship, in 256
 	// KiB at most. Nil when the version declares none.
 	Links json.RawMessage
@@ -154,18 +154,26 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 	return nil
 }
 
-// checkPluginDocuments returns a [FieldError] at the first JSON document of a version [checkPluginDocument] refuses:
-// its schema, its exports, its rules and the messages of each language. It also checks the shape of the rules, which
-// no tag does.
+// checkPluginDocuments returns a [FieldError] at the first JSON document of a version that breaks a rule: its schema,
+// its exports, its rules and the messages of each language. [checkPluginDocument] takes each one before its shape is
+// read, since reading a repeated name keeps one of its values and hides the other.
 func checkPluginDocuments(request *PluginVersionPublishRequest) error {
 	err := checkPluginDocument("schema", request.Schema)
 	if err != nil {
 		return err
 	}
 
+	if !isPluginSchema(request.Schema) {
+		return &FieldError{Path: "schema", Rule: rulePluginSchema}
+	}
+
 	err = checkPluginDocument("exports", request.Exports)
 	if err != nil {
 		return err
+	}
+
+	if !isPluginExports(request.Exports) {
+		return &FieldError{Path: "exports", Rule: rulePluginExports}
 	}
 
 	if request.Links != nil {

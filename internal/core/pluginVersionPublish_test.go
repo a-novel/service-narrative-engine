@@ -330,6 +330,10 @@ func TestPluginVersionPublish(t *testing.T) {
 		return func(request *core.PluginVersionPublishRequest) { request.Schema = json.RawMessage(schema) }
 	}
 
+	withExports := func(exports string) func(request *core.PluginVersionPublishRequest) {
+		return func(request *core.PluginVersionPublishRequest) { request.Exports = json.RawMessage(exports) }
+	}
+
 	withLinks := func(links string) func(request *core.PluginVersionPublishRequest) {
 		return func(request *core.PluginVersionPublishRequest) { request.Links = json.RawMessage(links) }
 	}
@@ -738,23 +742,23 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("Schema/TooLarge", "Schema", "maxbytes", func(request *core.PluginVersionPublishRequest) {
 			request.Schema = document(pluginDocumentBytesMax + 1)
 		}),
-		invalid("Schema/Null", "Schema", "pluginschema", withSchema(`null`)),
-		invalid("Schema/Boolean", "Schema", "pluginschema", withSchema(`true`)),
-		invalid("Schema/Array", "Schema", "pluginschema", withSchema(`[{"type": "object"}]`)),
-		invalid("Schema/RemoteReference", "Schema", "pluginschema", withSchema(
+		unstorable("Schema/Null", "schema", "pluginschema", withSchema(`null`)),
+		unstorable("Schema/Boolean", "schema", "pluginschema", withSchema(`true`)),
+		unstorable("Schema/Array", "schema", "pluginschema", withSchema(`[{"type": "object"}]`)),
+		unstorable("Schema/RemoteReference", "schema", "pluginschema", withSchema(
 			`{"$ref": "https://example.com/schema.json"}`,
 		)),
-		invalid("Schema/RelativeReference", "Schema", "pluginschema", withSchema(`{"$ref": "beat.json#/$defs/beat"}`)),
-		invalid("Schema/EmptyReference", "Schema", "pluginschema", withSchema(`{"$ref": ""}`)),
-		invalid("Schema/ReferenceNotString", "Schema", "pluginschema", withSchema(`{"$ref": {"$defs": {}}}`)),
-		invalid("Schema/DynamicReference", "Schema", "pluginschema", withSchema(`{"$dynamicRef": "#node"}`)),
-		invalid("Schema/DynamicAnchor", "Schema", "pluginschema", withSchema(`{"$dynamicAnchor": "node"}`)),
-		invalid("Schema/RecursiveReference", "Schema", "pluginschema", withSchema(
+		unstorable("Schema/RelativeReference", "schema", "pluginschema", withSchema(`{"$ref": "beat.json#/$defs/beat"}`)),
+		unstorable("Schema/EmptyReference", "schema", "pluginschema", withSchema(`{"$ref": ""}`)),
+		unstorable("Schema/ReferenceNotString", "schema", "pluginschema", withSchema(`{"$ref": {"$defs": {}}}`)),
+		unstorable("Schema/DynamicReference", "schema", "pluginschema", withSchema(`{"$dynamicRef": "#node"}`)),
+		unstorable("Schema/DynamicAnchor", "schema", "pluginschema", withSchema(`{"$dynamicAnchor": "node"}`)),
+		unstorable("Schema/RecursiveReference", "schema", "pluginschema", withSchema(
 			`{"type": "object", "properties": {"x": {"$recursiveRef": "#"}}}`,
 		)),
-		invalid("Schema/RecursiveAnchor", "Schema", "pluginschema", withSchema(`{"$recursiveAnchor": true}`)),
-		invalid("Schema/Format", "Schema", "pluginschema", withSchema(`{"type": "string", "format": "date"}`)),
-		invalid("Schema/DeepFormat", "Schema", "pluginschema", withSchema(nested(5000, `{"format": "date"}`))),
+		unstorable("Schema/RecursiveAnchor", "schema", "pluginschema", withSchema(`{"$recursiveAnchor": true}`)),
+		unstorable("Schema/Format", "schema", "pluginschema", withSchema(`{"type": "string", "format": "date"}`)),
+		unstorable("Schema/DeepFormat", "schema", "pluginschema", withSchema(nested(5000, `{"format": "date"}`))),
 
 		invalid("Exports/Missing", "Exports", "required", func(request *core.PluginVersionPublishRequest) {
 			request.Exports = nil
@@ -769,17 +773,11 @@ func TestPluginVersionPublish(t *testing.T) {
 			request.Exports = document(pluginDocumentBytesMax + 1)
 		}),
 		// The shared cases of the exports, below, cover each rule of an export.
-		invalid("Exports/PathOutsideSubset", "Exports", "pluginexports", func(request *core.PluginVersionPublishRequest) {
-			request.Exports = json.RawMessage(
-				`{"scenes": {"name": "exports.scenes", "select": "$..scenes[*]", "id": "/id", "label": "/title"}}`,
-			)
-		}),
-		invalid("Exports/Null", "Exports", "pluginexports", func(request *core.PluginVersionPublishRequest) {
-			request.Exports = json.RawMessage(`null`)
-		}),
-		invalid("Exports/NotJSON", "Exports", "pluginexports", func(request *core.PluginVersionPublishRequest) {
-			request.Exports = json.RawMessage(`{"scenes":`)
-		}),
+		unstorable("Exports/PathOutsideSubset", "exports", "pluginexports", withExports(
+			`{"scenes": {"name": "exports.scenes", "select": "$..scenes[*]", "id": "/id", "label": "/title"}}`,
+		)),
+		unstorable("Exports/Null", "exports", "pluginexports", withExports(`null`)),
+		unstorable("Exports/NotJSON", "exports", "json", withExports(`{"scenes":`)),
 
 		// Under the name of an export, the steps are the items of that export. The shared cases of the rules, below,
 		// cover the shape of a rule.
@@ -922,6 +920,20 @@ func TestPluginVersionPublish(t *testing.T) {
 				english.Messages = json.RawMessage(`{"a": 5, "\u0061": "Scenes"}`)
 			},
 		)),
+		// The same rule answers when the last value is the one that is not valid, and when no value is.
+		unstorable("Schema/RepeatedNameLastInvalid", "schema", "uniquenames", withSchema(`{"type": "object", "type": 5}`)),
+		unstorable("Exports/RepeatedNameNestedLastInvalid", "exports", "uniquenames", withExports(
+			`{"scenes": {"name": "exports.scenes", "select": "$", "select": 5, "id": "/id", "label": "/title"}}`,
+		)),
+		unstorable("Exports/RepeatedNameInvalid", "exports", "uniquenames", withExports(`{"a": 1, "a": 2}`)),
+		unstorable("Links/RepeatedNameNestedLastInvalid", "links", "uniquenames", withLinks(
+			`{"order": {"rule": "sequence", "steps": {"select": "$", "select": 5, "id": "/id", "target": "beats"}}}`,
+		)),
+		// What the database does not store comes before the names and the shape.
+		unstorable("Schema/UnstorableInvalid", "schema", "nonul", withSchema(
+			`{"title": "a\u0000b", "type": "object", "type": 5}`,
+		)),
+		unstorable("Exports/UnstorableInvalid", "exports", "nolonesurrogate", withExports(`{"a": "\ud83d", "a": 2}`)),
 		// Seventeen numbers of 16001 digits once the database writes them in full, in a document of 150 bytes.
 		invalid("Languages/OtherLanguageMessagesStoredTooLarge", "Languages[fr].Messages", "maxbytes", func(
 			request *core.PluginVersionPublishRequest,
@@ -1017,7 +1029,7 @@ func TestPluginVersionPublish(t *testing.T) {
 
 	for name, schema := range strayReferences {
 		testCases = append(
-			testCases, invalid("Schema/ReferenceTo/"+name, "Schema", "pluginschema", withSchema(schema)),
+			testCases, unstorable("Schema/ReferenceTo/"+name, "schema", "pluginschema", withSchema(schema)),
 		)
 	}
 
@@ -1041,7 +1053,7 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for name, schema := range strayShapes {
-		testCases = append(testCases, invalid("Schema/Shape/"+name, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/Shape/"+name, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// A host reads as a subschema an object under a keyword this check does not read. In the first three, it
@@ -1066,7 +1078,7 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for name, schema := range strayObjects {
-		testCases = append(testCases, invalid("Schema/Object/"+name, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/Object/"+name, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// Each keyword of a known type refuses a value of another type.
@@ -1082,8 +1094,8 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for keyword, value := range mistyped {
-		testCases = append(testCases, invalid(
-			"Schema/ValueOf/"+keyword, "Schema", "pluginschema",
+		testCases = append(testCases, unstorable(
+			"Schema/ValueOf/"+keyword, "schema", "pluginschema",
 			withSchema(`{"properties": {"a": {"`+keyword+`": `+value+`}}}`),
 		))
 	}
@@ -1112,7 +1124,7 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for name, schema := range strayValues {
-		testCases = append(testCases, invalid("Schema/Value/"+name, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/Value/"+name, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// Draft 2020-12 dropped three keywords that held subschemas, and a host may still apply them. Each is
@@ -1125,7 +1137,7 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for keyword, schema := range legacyKeywords {
-		testCases = append(testCases, invalid("Schema/Legacy/"+keyword, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/Legacy/"+keyword, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// An anchor follows its grammar, and names one subschema.
@@ -1141,12 +1153,12 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for name, schema := range strayAnchors {
-		testCases = append(testCases, invalid("Schema/Anchor/"+name, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/Anchor/"+name, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// Below the root, an identifier moves the base a reference resolves against.
 	for keyword, schema := range pluginSchemaOf(`{"$id": "https://example.com/beat.json"}`) {
-		testCases = append(testCases, invalid("Schema/IDUnder/"+keyword, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/IDUnder/"+keyword, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// A host reads "id" as it reads "$id", whatever it holds: there, the reference of the last resolves no more.
@@ -1159,17 +1171,17 @@ func TestPluginVersionPublish(t *testing.T) {
 	}
 
 	for name, schema := range olderIDs {
-		testCases = append(testCases, invalid("Schema/OlderID/"+name, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/OlderID/"+name, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	// A keyword the dialect lacks is refused under every keyword that holds a subschema.
 	for keyword, schema := range pluginSchemaOf(`{"format": "date"}`) {
-		testCases = append(testCases, invalid("Schema/FormatUnder/"+keyword, "Schema", "pluginschema", withSchema(schema)))
+		testCases = append(testCases, unstorable("Schema/FormatUnder/"+keyword, "schema", "pluginschema", withSchema(schema)))
 	}
 
 	for keyword, schema := range pluginSchemaOf(`{"$ref": "https://example.com/schema.json"}`) {
 		testCases = append(
-			testCases, invalid("Schema/RemoteReferenceUnder/"+keyword, "Schema", "pluginschema", withSchema(schema)),
+			testCases, unstorable("Schema/RemoteReferenceUnder/"+keyword, "schema", "pluginschema", withSchema(schema)),
 		)
 	}
 
@@ -1196,7 +1208,8 @@ func TestPluginVersionPublish(t *testing.T) {
 				request.Exports = exportsCase.Document
 			})
 		} else {
-			shared.expectErr, shared.expectField, shared.expectRule = core.ErrInvalidRequest, "Exports", "pluginexports"
+			shared.expectErr = core.ErrInvalidRequest
+			shared.expectRefused = &core.FieldError{Path: "exports", Rule: "pluginexports"}
 		}
 
 		testCases = append(testCases, shared)
