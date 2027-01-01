@@ -1,5 +1,5 @@
 import type { NarrativeEngineApi } from "./api";
-import { DateSchema, maxChars } from "./schema";
+import { DateSchema, maxChars, recordOf } from "./schema";
 
 import { z } from "zod";
 
@@ -61,9 +61,14 @@ export const PluginManifestSchema = z.object({
   plugin: PluginNameSchema,
   version: PluginSemverSchema,
   /** The JSON Schema (2020-12) the content of an instance follows. Its titles and descriptions are message keys. */
-  schema: z.record(z.string(), z.unknown()),
+  schema: recordOf(z.unknown()),
   /** The lists of linkable items an instance exposes, by name. */
   exports: z.record(z.string(), z.unknown()),
+  /**
+   * The rules that derive dynamic links from the content of an instance, by relationship. Empty for a version that
+   * declares none.
+   */
+  links: recordOf(z.unknown()),
   /** Whether the version ships a migration module, which brings content from the previous version. */
   hasMigration: z.boolean(),
   /**
@@ -97,7 +102,7 @@ export const PluginMessagesSchema = z.object({
   title: z.string(),
   description: z.string(),
   /** The translations of the plugin's interface and of its schema, by key. */
-  messages: z.record(z.string(), z.unknown()),
+  messages: recordOf(z.unknown()),
 });
 
 /** The value {@link PluginMessagesSchema} validates. */
@@ -124,15 +129,21 @@ export const PluginVersionPageSchema = z.object({
 /** The value {@link PluginVersionPageSchema} validates. */
 export type PluginVersionPage = z.infer<typeof PluginVersionPageSchema>;
 
-/** A JSON Pointer (RFC 6901) into an exported item. */
+/** A JSON Pointer (RFC 6901) into an item. */
 const PluginPointerSchema = z.string().regex(/^(\/([^/~]|~[01])*)*$/);
+
+/** The path to items in the content: `$`, then member names and `[*]`, a subset of JSONPath (RFC 9535). */
+const PluginPathSchema = z.string().regex(/^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$/);
+
+/** The name items are addressed under, as `<name>/<id>`, so it holds no slash. */
+const PluginTargetSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/);
 
 /** One named list of linkable items an instance of a plugin exposes. */
 export const PluginExportSchema = z.strictObject({
   /** The key of the version's messages that names the export. */
   name: z.string(),
-  /** The path to the exported items in the content: `$`, then member names and `[*]`, a subset of JSONPath (RFC 9535). */
-  select: z.string().regex(/^\$(\.[A-Za-z_][A-Za-z0-9_]*|\[\*\])*$/),
+  /** The path to the exported items in the content. */
+  select: PluginPathSchema,
   /** The pointer to the identifier inside each item. */
   id: PluginPointerSchema,
   /** The pointer to the label inside each item. */
@@ -147,10 +158,60 @@ export type PluginExport = z.infer<typeof PluginExportSchema>;
  * holds no slash. It mirrors the check the server runs on a published version, and both agree on the shared test
  * cases.
  */
-export const PluginExportsSchema = z.record(z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/), PluginExportSchema);
+export const PluginExportsSchema = recordOf(PluginExportSchema, PluginTargetSchema);
 
 /** The value {@link PluginExportsSchema} validates. */
 export type PluginExports = z.infer<typeof PluginExportsSchema>;
+
+/**
+ * A rule that derives dynamic links between the items of one instance, from its content alone. The registry stores
+ * it, and the client reads the content through it.
+ */
+export const PluginLinkRuleSchema = z.strictObject({
+  /**
+   * The kind of the rule. A `sequence` orders its steps as the arrays of the content hold them, and derives a link
+   * from each step and each part to each other one. The distance of a link is the position of its destination's step
+   * minus the position of its source's step.
+   */
+  rule: z.enum(["sequence"]),
+  /** The items the rule orders. */
+  steps: z.strictObject({
+    /**
+     * The path to the steps in the content. Here `[*]` reaches the items of an array alone: an object keeps its
+     * members in no order, so it holds no step.
+     */
+    select: PluginPathSchema,
+    /** The pointer to the identifier inside each step. */
+    id: PluginPointerSchema,
+    /**
+     * The name the steps are addressed under: a step is `<target>/<step ID>`. Under the name of an export, the steps
+     * are the items of that export, selected with its `select` and its `id`.
+     */
+    target: PluginTargetSchema,
+  }),
+  /** The items inside each step, each addressed `<target>/<step ID>/<part ID>`. */
+  parts: z
+    .strictObject({
+      /** The path to the parts, where `$` is their step. */
+      select: PluginPathSchema,
+      /** The pointer to the identifier inside each part. */
+      id: PluginPointerSchema,
+    })
+    .optional(),
+});
+
+/** The value {@link PluginLinkRuleSchema} validates. */
+export type PluginLinkRule = z.infer<typeof PluginLinkRuleSchema>;
+
+/**
+ * The rules of a version of a plugin, by the relationship of the links each one derives, which is any text. It
+ * mirrors the check the server runs on the shape of the rules of a published version, and both agree on the shared
+ * test cases.
+ */
+export const PluginLinksSchema = recordOf(PluginLinkRuleSchema);
+
+/** The value {@link PluginLinksSchema} validates. */
+export type PluginLinks = z.infer<typeof PluginLinksSchema>;
 
 /** The translations of a version of a plugin in one language, as its publisher sends them. */
 export const PluginVersionPublishLanguageSchema = z.strictObject({
@@ -159,7 +220,7 @@ export const PluginVersionPublishLanguageSchema = z.strictObject({
   /** What the plugin does, as the list of plugins shows it. Not blank. */
   description: maxChars(262144).regex(/\S/),
   /** The translations of the plugin's interface and of its schema, by key, in 256 KiB of JSON at most. */
-  messages: z.record(z.string(), z.unknown()),
+  messages: recordOf(z.unknown()),
 });
 
 /** The value {@link PluginVersionPublishLanguageSchema} validates. */
@@ -167,7 +228,7 @@ export type PluginVersionPublishLanguage = z.infer<typeof PluginVersionPublishLa
 
 /**
  * One whole version of a plugin, as its publisher sends it. The server also caps each JSON document at 256 KiB
- * with its numbers written in full, and refuses the NUL character and what else PostgreSQL does not store. It
+ * as PostgreSQL stores it, and refuses the NUL character and what else PostgreSQL does not store. It
  * refuses a schema with a `$ref` that names anything but the schema or one of its subschemas or that holds a
  * percent-encoded character, with an `$anchor` two subschemas share, with `$dynamicRef`, `$dynamicAnchor`,
  * `$recursiveRef`, `$recursiveAnchor` or `format`, or with an `$id` or an `id` below its root. It also refuses
@@ -176,15 +237,18 @@ export type PluginVersionPublishLanguage = z.infer<typeof PluginVersionPublishLa
  * as the value of a keyword that holds no subschema and is not `default`, `const` or `dependentRequired`, as a
  * custom annotation. It refuses a validation keyword whose value has another type than that draft gives it, as
  * `required: "a"`, `minLength: -1` or `type: "text"`, and a `$schema` that is not that draft's or sits below
- * the root. It compiles no `pattern`.
+ * the root. It compiles no `pattern`. It also refuses a rule whose `target` is the name of an export, and whose
+ * `select` or `id` is not that export's.
  */
 export const PluginVersionPublishRequestSchema = z.strictObject({
   plugin: PluginNameSchema,
   /** The version to publish. A prerelease, such as `1.2.0-dev.1`, publishes as a release does. */
   version: PluginSemverSchema,
   /** The JSON Schema (2020-12) the content of an instance follows. */
-  schema: z.record(z.string(), z.unknown()),
+  schema: recordOf(z.unknown()),
   exports: PluginExportsSchema,
+  /** The rules that derive dynamic links from the content of an instance. Left out when the version declares none. */
+  links: PluginLinksSchema.optional(),
   /** The source of the JavaScript module that renders the plugin, in 1 MiB of UTF-8 at most. */
   ui: z.string().min(1),
   /**
@@ -196,9 +260,9 @@ export const PluginVersionPublishRequestSchema = z.strictObject({
    * The translations of the version by language: English, as `en`, and 99 others at most. Each language is a
    * BCP 47 tag in its canonical spelling, as `fr-FR` is. The server refuses any other, such as `FR` or `fr_fr`.
    */
-  languages: z
-    .record(z.string(), PluginVersionPublishLanguageSchema)
-    .refine((languages) => Object.hasOwn(languages, "en") && Object.keys(languages).length <= 100),
+  languages: recordOf(PluginVersionPublishLanguageSchema).refine(
+    (languages) => Object.hasOwn(languages, "en") && Object.keys(languages).length <= 100
+  ),
   /**
    * The proof of the version, signed by the key of the request token. Its `plugin` and `version` claims are those
    * of this request, `uiSHA256` is the SHA-256 of `ui` as UTF-8, and `migrationSHA256` that of `migration`. A
@@ -221,7 +285,7 @@ export const PluginMessagesUpdateRequestSchema = z.strictObject({
    * The translations to store by language: 1 to 100 languages. Each language is a BCP 47 tag in its canonical
    * spelling, as `fr-FR` is. The version keeps the languages left out, English included.
    */
-  languages: z.record(z.string(), PluginVersionPublishLanguageSchema).refine((languages) => {
+  languages: recordOf(PluginVersionPublishLanguageSchema).refine((languages) => {
     const count = Object.keys(languages).length;
     return count >= 1 && count <= 100;
   }),
