@@ -100,6 +100,12 @@
     }
   },
   {
+    "name": "Success/RelationshipOfThePrototype",
+    "document": {
+      "__proto__": { "rule": "sequence", "steps": { "select": "$.scenes[*]", "id": "/id", "target": "scenes" } }
+    }
+  },
+  {
     "name": "Success/WholeContent",
     "document": {
       "order": {
@@ -684,6 +690,13 @@
           "id": "/a~2b"
         }
       }
+    }
+  },
+  {
+    "name": "Error/RuleOfThePrototype",
+    "refused": "links[__proto__].rule",
+    "document": {
+      "__proto__": { "rule": "graph", "steps": { "select": "$.scenes[*]", "id": "/id", "target": "scenes" } }
     }
   },
   {

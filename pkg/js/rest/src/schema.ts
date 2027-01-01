@@ -21,6 +21,21 @@ export function maxChars(max: number) {
   });
 }
 
+/**
+ * Validates an object whose names follow `name`, any text by default, and whose values follow `value`, and keeps every
+ * name. `z.record` drops the name `__proto__` without an error, so a caller would read fewer members than the server
+ * sent, and would publish one the schema never checked.
+ */
+export function recordOf<Value extends z.ZodType>(value: Value, name: z.ZodType<string, string> = z.string()) {
+  return z
+    .custom<Record<string, z.input<Value>>>((input) => z.record(z.string(), z.unknown()).safeParse(input).success, {
+      error: "Invalid input: expected record",
+    })
+    .transform((record) => new Map(Object.entries(record)))
+    .pipe(z.map(name, value))
+    .transform((entries) => Object.fromEntries(entries));
+}
+
 /** Counts the code points of a string. A surrogate pair, two UTF-16 code units, counts once. */
 function codePoints(value: string): number {
   let count = 0;

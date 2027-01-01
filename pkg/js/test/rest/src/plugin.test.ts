@@ -1,4 +1,5 @@
 import pluginExportsCases from "../../../../../internal/core/testdata/plugin.exports.cases.json";
+import pluginLinksCases from "../../../../../internal/core/testdata/plugin.links.cases.json";
 import { accessToken, api, authApi } from "./fixtures";
 
 import { createHash, randomUUID } from "node:crypto";
@@ -9,9 +10,15 @@ import { expectStatus } from "@a-novel-kit/nodelib-test/http";
 import { anonymousAccessToken } from "@a-novel/service-authentication-rest-test";
 import {
   PluginExportsSchema,
+  type PluginLinks,
+  PluginLinksSchema,
+  type PluginManifest,
+  type PluginMessages,
+  PluginMessagesUpdateRequestSchema,
   type PluginVersionChecksums,
   PluginVersionPublishLanguageSchema,
   type PluginVersionPublishRequest,
+  PluginVersionPublishRequestSchema,
   pluginList,
   pluginManifestGet,
   pluginMessagesGet,
@@ -47,6 +54,15 @@ const french = {
 };
 
 const migration = "export default (content) => ({ migrated: content });";
+
+// A rule over the items every version exports.
+const links: PluginLinks = {
+  order: {
+    rule: "sequence",
+    steps: { select: "$.items[*]", id: "/id", target: "items" },
+    parts: { select: "$.parts[*]", id: "/id" },
+  },
+};
 
 /** Returns a version of the run's plugin that the registry takes, with the members of `change` in place of its own. */
 function versionOf(version: string, change: Partial<PluginVersionPublishRequest> = {}): PluginVersionPublishRequest {
@@ -98,6 +114,52 @@ describe("pluginVersionPublish", () => {
     });
   });
 
+  it("serves the rules of a version as they were published", async () => {
+    const version = versionOf("1.0.0", { plugin: `${plugin}-links`, links });
+    await publish(version);
+
+    const manifest = await pluginManifestGet(api, accessToken, version);
+    expect(manifest.links).toEqual(links);
+  });
+
+  it("serves every name of a document as it was published, __proto__ included", async () => {
+    const names = '{"a":"A","__proto__":"B","constructor":"C"}';
+    const version = versionOf("1.0.0", {
+      plugin: `${plugin}-names`,
+      schema: JSON.parse(names),
+      links: JSON.parse(`{"order":${JSON.stringify(links.order)},"__proto__":${JSON.stringify(links.order)}}`),
+      languages: { en: { ...english, messages: JSON.parse(names) } },
+    });
+    await publish(version);
+
+    const query = new URLSearchParams({ plugin: version.plugin, version: version.version }).toString();
+    // Without a schema, the client returns the body as the server wrote it.
+    const wireManifest = await api.fetch<PluginManifest>(`/v1/plugin/version?${query}`, undefined, { accessToken });
+    const wireMessages = await api.fetch<PluginMessages>(
+      `/v1/plugin/version/messages?${query}&language=en`,
+      undefined,
+      { accessToken }
+    );
+
+    const manifest = await pluginManifestGet(api, accessToken, version);
+    const { messages } = await pluginMessagesGet(api, accessToken, { ...version, language: "en" });
+
+    for (const [document, wire] of [
+      [manifest.links, wireManifest.links],
+      [manifest.schema, wireManifest.schema],
+      [messages, wireMessages.messages],
+    ]) {
+      // An equality matcher reads the prototype of an object in place of its own member of that name.
+      expect(Object.hasOwn(document!, "__proto__")).toBe(true);
+      expect(JSON.stringify(document)).toBe(JSON.stringify(wire));
+    }
+  });
+
+  it("serves no rule for a version published without any", async () => {
+    const manifest = await pluginManifestGet(api, accessToken, first);
+    expect(manifest.links).toEqual({});
+  });
+
   it("stores neither a proof nor the ID of a key for a version published without a request token", async () => {
     const manifest = await pluginManifestGet(api, accessToken, first);
     expect(manifest.proof).toBeUndefined();
@@ -128,11 +190,36 @@ describe("pluginVersionPublish", () => {
       { exports: { items: { name: "exports.items", select: "$..items[*]", id: "/id", label: "/title" } } },
       { exports: "pluginexports" },
     ],
+    [
+      "a rule of an unknown kind",
+      { links: { order: { ...links.order, rule: "graph" } } },
+      { "links[order].rule": "pluginlinks" },
+    ],
+    [
+      "a rule whose path leaves the subset",
+      { links: { order: { ...links.order, parts: { select: "$..parts[*]", id: "/id" } } } },
+      { "links[order].parts.select": "pluginlinks" },
+    ],
+    [
+      "a rule that takes the name of an export for other items",
+      { links: { order: { ...links.order, steps: { select: "$.others[*]", id: "/id", target: "items" } } } },
+      { "links[order].steps.select": "pluginlinks" },
+    ],
+    [
+      "a rule whose relationship reads as a path",
+      { links: { "acts.order": { ...links.order, rule: "graph" } } },
+      { 'links["acts.order"].rule': "pluginlinks" },
+    ],
     ["a version without English", { languages: { fr: french } }, { languages: "pluginenglish" }],
     [
       "a language in another spelling than its tag",
       { languages: { en: english, fr_fr: french } },
       { "languages[fr_fr]": "pluginlanguage" },
+    ],
+    [
+      "a language that is none",
+      { languages: JSON.parse(`{"en":${JSON.stringify(english)},"__proto__":${JSON.stringify(french)}}`) },
+      { "languages[__proto__]": "pluginlanguage" },
     ],
     [
       "an English without a title",
@@ -161,6 +248,17 @@ describe("pluginVersionPublish", () => {
 
     await expectStatus(publish(withReserved), 400);
     await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "4.0.0" }), 404);
+  });
+
+  it.each([
+    ["in another case", `"Links": {}`],
+    ["a second time", `"links": {}`],
+    ["a second time, escaped", `"l\\u0069nks": {}`],
+  ])("returns 400 for a member sent %s, and stores nothing", async (_, second) => {
+    const body = JSON.stringify(versionOf("5.0.0", { links })).replace(/}$/, `, ${second}}`);
+
+    await expectStatus(pluginVersionPublish(api, undefined, body), 400);
+    await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "5.0.0" }), 404);
   });
 });
 
@@ -259,7 +357,76 @@ describe("PluginExportsSchema", () => {
   }
 });
 
+describe("PluginLinksSchema", () => {
+  it("has cases to check", () => {
+    expect(pluginLinksCases.length).toBeGreaterThan(0);
+  });
+
+  for (const testCase of pluginLinksCases) {
+    it(`agrees with the server on ${testCase.name}`, () => {
+      expect(PluginLinksSchema.safeParse(testCase.document).success).toBe(testCase.refused === undefined);
+    });
+  }
+});
+
 // The server refuses the same languages with `notblank`, and its own tests hold those cases.
+describe("PluginVersionPublishRequestSchema", () => {
+  const names = '{"a":"A","__proto__":"B","constructor":"C"}';
+
+  it("keeps every name of a document, __proto__ included", () => {
+    const rules = `{"__proto__":${JSON.stringify(links.order)}}`;
+    const version = versionOf("1.0.0", {
+      schema: JSON.parse(names),
+      links: JSON.parse(rules),
+      languages: { en: { ...english, messages: JSON.parse(names) } },
+    });
+
+    const parsed = PluginVersionPublishRequestSchema.parse(version);
+    expect(JSON.stringify(parsed.schema)).toBe(names);
+    expect(JSON.stringify(parsed.links)).toBe(rules);
+    expect(JSON.stringify(parsed.languages.en?.messages)).toBe(names);
+  });
+
+  it("names the place of a refused rule", () => {
+    const version = versionOf("1.0.0", {
+      links: JSON.parse(`{"__proto__":{"rule":"graph","steps":${JSON.stringify(links.order?.steps)}}}`),
+    });
+
+    const { error } = PluginVersionPublishRequestSchema.safeParse(version);
+    expect(error?.issues.map((issue) => issue.path)).toEqual([["links", "__proto__", "rule"]]);
+  });
+
+  it("names the place of an export whose name is refused", () => {
+    const version = versionOf("1.0.0", { exports: JSON.parse(`{"__proto__":${JSON.stringify(first.exports.items)}}`) });
+
+    const { error } = PluginVersionPublishRequestSchema.safeParse(version);
+    expect(error?.issues.map((issue) => issue.path)).toEqual([["exports", "__proto__"]]);
+  });
+
+  it("keeps the name of every language, for the server to refuse the ones that are none", () => {
+    const languages = `{"en":${JSON.stringify(english)},"__proto__":${JSON.stringify(french)}}`;
+    const version = versionOf("1.0.0", { languages: JSON.parse(languages) });
+
+    expect(JSON.stringify(PluginVersionPublishRequestSchema.parse(version).languages)).toBe(languages);
+  });
+
+  for (const document of [undefined, null, [], "a", 1]) {
+    it(`refuses ${JSON.stringify(document)} in place of a document`, () => {
+      const version = { ...versionOf("1.0.0"), schema: document };
+      expect(PluginVersionPublishRequestSchema.safeParse(version).success).toBe(false);
+    });
+  }
+});
+
+describe("PluginMessagesUpdateRequestSchema", () => {
+  it("keeps the name of every language, for the server to refuse the ones that are none", () => {
+    const languages = `{"__proto__":${JSON.stringify(french)}}`;
+    const request = { plugin, version: "1.0.0", languages: JSON.parse(languages) };
+
+    expect(JSON.stringify(PluginMessagesUpdateRequestSchema.parse(request).languages)).toBe(languages);
+  });
+});
+
 describe("PluginVersionPublishLanguageSchema", () => {
   it("refuses a blank title and a blank description", () => {
     expect(PluginVersionPublishLanguageSchema.safeParse(english).success).toBe(true);

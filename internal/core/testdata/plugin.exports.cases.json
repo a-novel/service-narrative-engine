@@ -72,6 +72,13 @@
     }
   },
   {
+    "name": "Error/NameOfThePrototype",
+    "valid": false,
+    "document": {
+      "__proto__": { "name": "exports.scenes", "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title" }
+    }
+  },
+  {
     "name": "Error/MissingName",
     "valid": false,
     "document": {

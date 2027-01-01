@@ -41,11 +41,11 @@ info:
     ## Plugin registry
 
     The registry holds the published versions of each plugin. A version is a manifest (the JSON Schema of the
-    content it edits and the items it exports), a UI module, an optional migration module and its
-    translations. The schema, the exports and the modules of a version never change once published, so a
-    project that pins one loads the same modules for good. Semantic versioning orders the versions, and a
-    prerelease is read by its exact name only: no list a user reads returns one. Any signed-in user reads the
-    registry, which belongs to no user.
+    content it edits, the items it exports and the rules of its dynamic links), a UI module, an optional
+    migration module and its translations. The schema, the exports, the rules and the modules of a version
+    never change once published, so a project that pins one loads the same modules for good. Semantic
+    versioning orders the versions, and a prerelease is read by its exact name only: no list a user reads
+    returns one. Any signed-in user reads the registry, which belongs to no user.
 
     A version enters the registry whole, in one request. Its publisher holds no session: it signs each
     request with a system API key, an Ed25519 key pair whose public key JSON Keys serves, as
@@ -617,8 +617,10 @@ paths:
         The service checks the format of `plugin` and of `version`, never that the registry holds them. It
         stores `content` as it is, any JSON value, and refuses it with 422 when it is over 4 MiB or nests its
         arrays and objects deeper than 32 levels. Both limits are the defaults of the service's
-        configuration. A number counts toward the size as PostgreSQL stores it, written in full: its exponent
-        adds as many bytes, so `1e400` counts 405.
+        configuration. The size is the one PostgreSQL stores, however the request writes `content`: with one
+        space after each comma and each colon, no other whitespace, each character in UTF-8 unless JSON needs
+        its escape, and each number written in full. So `\u00e9` counts 2, as `é` does, and `\n` counts 2. An
+        exponent adds as many bytes, so `1e400` counts 405.
 
         It also refuses with 422 what PostgreSQL does not store: the NUL character (`\u0000`) or half of a
         surrogate pair (`\ud83d` without its `\ude00`) in a string, and a number of more than 16383 digits,
@@ -795,7 +797,7 @@ paths:
         no write of the content, and a write of the content leaves the `updatedAt` of the links.
 
         The service checks the shape and the size of the links, never that an instance or an item they name
-        exists. By default an instance stores 20,000 links at most, of 2 MiB once the service encodes them, a
+        exists. By default an instance stores 20,000 links at most, of 2 MiB as PostgreSQL stores them, a
         target holds 200 characters and a relationship 1 KiB. Links past a limit, or holding the NUL character
         in a text, answer 422.
 
@@ -906,8 +908,8 @@ paths:
       summary: Get the manifest of a version of a plugin.
       description: |
         Returns the manifest of one version of a plugin, a prerelease included: the schema its content follows,
-        its exports, whether it ships a migration, and the checksums of its schema and of its UI module. The
-        modules and the translations have their own routes.
+        its exports, the rules of its dynamic links, whether it ships a migration, and the checksums of its
+        schema and of its UI module. The modules and the translations have their own routes.
       tags: [plugin]
       parameters:
         - $ref: "#/components/parameters/pluginName"
@@ -937,11 +939,11 @@ paths:
       summary: Publish a version of a plugin.
       description: |
         Adds one version of a plugin to the registry, whole: its manifest, its modules and its translations,
-        or nothing. The schema, the exports and the modules of a version never change once published, so
-        publishing one the registry holds answers 409 and leaves it as it is: a publisher may send a version
-        twice. Its translations are replaced through `PUT /v1/plugin/version/messages`, and its proof through
-        `PUT /v1/plugin/versions/proofs`. A prerelease, such as `1.2.0-dev.1`, publishes as a release does,
-        and no list a user reads returns it.
+        or nothing. The schema, the exports, the rules and the modules of a version never change once
+        published, so publishing one the registry holds answers 409 and leaves it as it is: a publisher may
+        send a version twice. Its translations are replaced through `PUT /v1/plugin/version/messages`, and its
+        proof through `PUT /v1/plugin/versions/proofs`. A prerelease, such as `1.2.0-dev.1`, publishes as a
+        release does, and no list a user reads returns it.
 
         The route takes no session. Its caller owns a system API key made for the purpose
         `publish-narrative-engine-plugin`, and signs a request token for each request in the scope
@@ -960,15 +962,22 @@ paths:
         A local stack that runs without service tokens takes a request without a token. Such a request
         carries no proof, and its version stores none.
 
-        The body is closed, and the server enforces it: a member this specification does not list answers
-        400, and nothing is stored. A version is published once, so a member the server dropped in silence
-        would be lost for good.
+        The body is closed, and the server enforces it: a member of the body or of one of its languages that
+        this specification does not list, that is spelled in another case, or that appears twice, answers 400,
+        as does a language named twice, and nothing is stored. A version is published once, so a member the
+        server dropped in silence would be lost for good.
 
-        The server holds `schema`, `exports` and the `messages` of each language to their 256 KiB as PostgreSQL
-        stores them, with each number written in full: its exponent adds as many bytes, so `1e400` counts 405.
-        It also refuses with 422 what PostgreSQL does not store: the NUL character (`\u0000`) in a title, a
-        description or a string of these documents, half of a surrogate pair (`\ud83d` without its `\ude00`)
-        in a string of these documents, and a number of more than 16383 digits, its exponent written out.
+        The server answers 422 to a rule of `links` it refuses, and names its place with the rule
+        `pluginlinks`, as `links[order].steps.select` does for the path of the steps of `order`.
+
+        The server holds `schema`, `exports`, `links` and the `messages` of each language to their 256 KiB as
+        PostgreSQL stores them, however the body writes them: with one space after each comma and each colon,
+        no other whitespace, each character in UTF-8 unless JSON needs its escape, and each number written in
+        full. So `\u00e9` counts 2, as `é` does, and `\n` counts 2. An exponent adds as many bytes, so `1e400`
+        counts 405. The server also refuses with 422 what PostgreSQL does not store: the NUL character (`\u0000`) in a
+        title, a description or a string of these documents, half of a surrogate pair (`\ud83d` without its
+        `\ude00`) in a string of these documents, and a number of more than 16383 digits, its exponent written
+        out.
 
         It writes a version, so each API key sends it 2 requests a minute and 5 in 15 minutes by default, on
         top of the rate of every route. One more answers 429 with `Retry-After`. Every request the key signed
@@ -1142,8 +1151,9 @@ paths:
         publisher signs the request again to send it once more. A write without a token, which only a local
         stack takes, is not ordered.
 
-        The body is closed, and the server enforces it: a member this specification does not list answers
-        400, and nothing is stored.
+        The body is closed, and the server enforces it: a member of the body or of one of its languages that
+        this specification does not list, that is spelled in another case, or that appears twice, answers 400,
+        as does a language named twice, and nothing is stored.
 
         It writes the registry, so each API key sends it 2 requests a minute and 5 in 15 minutes by default, on
         top of the rate of every route. One more answers 429 with `Retry-After`. Every request the key signed
@@ -1301,8 +1311,9 @@ paths:
         without one on every stack, a local stack that runs without service tokens included, and 403 when it
         does not grant the purpose of the key that permission.
 
-        The body is closed, and the server enforces it: a member this specification does not list answers
-        400, and nothing is stored.
+        The body is closed, and the server enforces it: a member of the body or of one of its proofs that this
+        specification does not list, that is spelled in another case, or that appears twice, answers 400, and
+        nothing is stored.
 
         It writes the registry, so each API key sends it 2 requests a minute and 5 in 15 minutes by default, on
         top of the rate of every route. One more answers 429 with `Retry-After`. Every request the key signed
@@ -1789,7 +1800,8 @@ components:
       type: object
       description: |
         An RFC 9457 problem details body whose tags name the request fields that failed validation. Field
-        paths and rule codes come from the API definition, never from the submitted values.
+        paths and rule codes come from the API definition. A path repeats nothing the request submitted but the
+        names it chose, as a relationship and a language are.
       required: [type, title, status, tags]
       additionalProperties: false
       properties:
@@ -1817,6 +1829,12 @@ components:
                 Maps the path of each invalid field, in lower camel case with `.` for nesting and `[i]` for a
                 list item, to the validation rule it broke. Standard rules carry their usual name (required,
                 max); service rules name a domain check (notblank).
+
+                A name the request chose goes between brackets as it is, as in `links[order].rule`. When it is
+                empty, or holds `.`, `[`, `]`, `"`, `\` or a control character, it goes there as a JSON string, as
+                in `links["acts.order"].rule`. A member a rule does not know is written the same way when its name
+                needs the string, as in `links[order]["steps.select"]`, and after a `.` otherwise, as in
+                `links[order].label`.
 
                 A document or a text past a configured limit names it: `maxbytes` for one over its size in
                 bytes, `max` for a list over its items or a text over its characters, `maxdepth` for a document
@@ -2604,6 +2622,7 @@ components:
         - version
         - schema
         - exports
+        - links
         - hasMigration
         - schemaChecksum
         - uiChecksum
@@ -2630,6 +2649,21 @@ components:
             - {
                 "scenes":
                   { "name": "exports.scenes", "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title" },
+              }
+        links:
+          type: object
+          description: |
+            The rules that derive dynamic links from the content of an instance, by relationship. Empty for a
+            version that declares none.
+          additionalProperties: true
+          examples:
+            - {
+                "order":
+                  {
+                    "rule": "sequence",
+                    "steps": { "select": "$.beats[*].scenes[*]", "id": "/id", "target": "scenes" },
+                    "parts": { "select": "$.cells[*]", "id": "/layer" },
+                  },
               }
         hasMigration:
           type: boolean
@@ -2747,6 +2781,65 @@ components:
           pattern: "^(/([^/~]|~[01])*)*$"
           examples: [/title]
 
+    pluginLinkRule:
+      type: object
+      description: |
+        A rule that derives dynamic links between the items of one instance, from its content alone. The server
+        stores a rule and reads no content through it: the client derives the links.
+      required: [rule, steps]
+      additionalProperties: false
+      properties:
+        rule:
+          type: string
+          description: |
+            The kind of the rule. A `sequence` orders its steps as the arrays of the content hold them, and
+            derives a link from each step and each part to each other one. The distance of a link is the position
+            of its destination's step minus the position of its source's step.
+          enum: [sequence]
+        steps:
+          type: object
+          description: The items the rule orders.
+          required: [select, id, target]
+          additionalProperties: false
+          properties:
+            select:
+              type: string
+              description: |
+                The path to the steps in the content, in the subset of JSONPath an export selects with. Here
+                `[*]` reaches the items of an array alone: an object keeps its members in no order, so it holds
+                no step.
+              pattern: "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[\\*\\])*$"
+              examples: ["$.beats[*].scenes[*]"]
+            id:
+              type: string
+              description: The JSON Pointer (RFC 6901) to the identifier inside each step.
+              pattern: "^(/([^/~]|~[01])*)*$"
+              examples: [/id]
+            target:
+              type: string
+              description: |
+                The name the steps are addressed under: a step is `<target>/<step ID>`. Under the name of an
+                export, the steps are the items of that export, so the server refuses a `select` or an `id` that
+                differs from the export's.
+              pattern: "^[A-Za-z][A-Za-z0-9_-]*$"
+              examples: [scenes]
+        parts:
+          type: object
+          description: The items inside each step, each addressed `<target>/<step ID>/<part ID>`.
+          required: [select, id]
+          additionalProperties: false
+          properties:
+            select:
+              type: string
+              description: The path to the parts, where `$` is their step.
+              pattern: "^\\$(\\.[A-Za-z_][A-Za-z0-9_]*|\\[\\*\\])*$"
+              examples: ["$.cells[*]"]
+            id:
+              type: string
+              description: The JSON Pointer (RFC 6901) to the identifier inside each part.
+              pattern: "^(/([^/~]|~[01])*)*$"
+              examples: [/layer]
+
     pluginVersionPublishLanguage:
       type: object
       description: The translations of a version of a plugin in one language.
@@ -2835,6 +2928,22 @@ components:
             - {
                 "scenes":
                   { "name": "exports.scenes", "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title" },
+              }
+        links:
+          type: object
+          description: |
+            The rules that derive dynamic links from the content of an instance, by relationship, in 256 KiB of
+            JSON at most. A relationship is any text. Left out when the version declares none.
+          additionalProperties:
+            $ref: "#/components/schemas/pluginLinkRule"
+          examples:
+            - {
+                "order":
+                  {
+                    "rule": "sequence",
+                    "steps": { "select": "$.beats[*].scenes[*]", "id": "/id", "target": "scenes" },
+                    "parts": { "select": "$.cells[*]", "id": "/layer" },
+                  },
               }
         ui:
           type: string

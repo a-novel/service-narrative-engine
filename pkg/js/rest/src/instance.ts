@@ -26,8 +26,9 @@ export const InstanceVersionSchema = PluginSemverSchema.max(INSTANCE_VERSION_CHA
  */
 export enum DocumentRefusal {
   /**
-   * The document, or the text, is over its size, in bytes. A document counts each number as the server stores it,
-   * written in full: an exponent adds as many bytes.
+   * The document, or the text, is over its size, in bytes. A document counts as the server stores it: with one space
+   * after each comma and each colon, no other whitespace, each character in UTF-8 unless JSON needs its escape, and
+   * each number written in full, where an exponent adds as many bytes.
    */
   MaxBytes = "maxbytes",
   /** The list holds too many items, or the text too many characters. */
