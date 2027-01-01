@@ -239,6 +239,20 @@ describe("pluginVersionPublish", () => {
     await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "3.0.0" }), 404);
   });
 
+  it("returns 422 naming the document that repeats a name, and stores nothing", async () => {
+    // No JavaScript object repeats a name, so this body is written by hand: an escape spells "rule" a second time.
+    const body = JSON.stringify(versionOf("3.0.0", { links })).replace(
+      `"rule":"sequence"`,
+      `"rule":"sequence","\\u0072ule":"sequence"`
+    );
+
+    await expect(pluginVersionPublish(api, undefined, body)).rejects.toMatchObject({
+      status: 422,
+      tags: { invalidFields: { links: "uniquenames" } },
+    });
+    await expectStatus(pluginManifestGet(api, accessToken, { plugin, version: "3.0.0" }), 404);
+  });
+
   it("returns 400 for a body that is no JSON", async () => {
     await expectStatus(pluginVersionPublish(api, undefined, `{"plugin": "${plugin}",`), 400);
   });

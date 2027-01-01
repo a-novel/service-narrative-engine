@@ -680,6 +680,8 @@ const (
 	ruleNoLoneSurrogate = "nolonesurrogate"
 	// rulePluginLanguage refuses a name of translations that is not a language in its one spelling.
 	rulePluginLanguage = "pluginlanguage"
+	// ruleUniqueNames refuses a document of a plugin version with an object that repeats a name.
+	ruleUniqueNames = "uniquenames"
 	// ruleUnique refuses an item of a list that names what an earlier item names.
 	ruleUnique = "unique"
 	// rulePluginPublished refuses a version of a plugin the registry does not hold.

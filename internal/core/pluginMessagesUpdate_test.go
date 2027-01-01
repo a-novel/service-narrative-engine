@@ -152,6 +152,9 @@ func TestPluginMessagesUpdate(t *testing.T) {
 	loneSurrogate := french
 	loneSurrogate.Messages = json.RawMessage(`{"exports": {"scenes": "\ud83d"}}`)
 
+	repeated := french
+	repeated.Messages = json.RawMessage(`{"exports": {"scenes": "Scènes", "scenes": "Scène"}}`)
+
 	testCases := []testCase{
 		{
 			// The languages are stored in the order of their tags, with the iat of the write, which is newer
@@ -311,6 +314,14 @@ func TestPluginMessagesUpdate(t *testing.T) {
 
 			expectErr:     core.ErrInvalidRequest,
 			expectRefused: &core.FieldError{Path: "languages[fr].messages", Rule: "nonul"},
+		},
+		{
+			name: "Error/Languages/MessagesRepeatedName",
+
+			request: valid(withLanguages(map[string]core.PluginTranslation{"en": english, "fr": repeated})),
+
+			expectErr:     core.ErrInvalidRequest,
+			expectRefused: &core.FieldError{Path: "languages[fr].messages", Rule: "uniquenames"},
 		},
 		{
 			// The first refused language, in the order of the tags, is the one reported.

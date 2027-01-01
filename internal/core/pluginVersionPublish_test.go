@@ -340,15 +340,11 @@ func TestPluginVersionPublish(t *testing.T) {
 			`", "target": "` + target + `"}}}`
 	}
 
-	// JSON lets an object repeat a member. The last value counts, as the database reads it.
-	const (
-		repeatedLinks = `{"order": {"rule": "sequence", "steps": 5, "steps": {
-			"select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "target": "scenes"
-		}}}`
-		repeatedExports = `{"scenes": {
-			"name": "exports.scenes", "select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title"
-		}}`
-	)
+	// Two rules, whose members have the same names.
+	const twoRules = `{
+		"order": {"rule": "sequence", "steps": {"select": "$.beats[*]", "id": "/id", "target": "beats"}},
+		"echo": {"rule": "sequence", "steps": {"select": "$.beats[*]", "id": "/id", "target": "beats"}}
+	}`
 
 	// storedLinks returns one rule the database stores in size bytes, sent without a space: the database writes one
 	// after each of its 6 colons and 3 commas. Its relationship pads it.
@@ -524,26 +520,12 @@ func TestPluginVersionPublish(t *testing.T) {
 			}),
 		},
 		{
-			name: "Success/Links/RepeatedMember",
+			// Names are unique inside one object, and free from one object to another.
+			name: "Success/Links/SameNameInTwoObjects",
 
-			request: valid(withLinks(repeatedLinks)),
+			request: valid(withLinks(twoRules)),
 
-			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
-				request.Links = json.RawMessage(repeatedLinks)
-			}),
-		},
-		{
-			name: "Success/Links/RepeatedExportMember",
-
-			request: valid(
-				withLinks(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes")),
-				func(request *core.PluginVersionPublishRequest) { request.Exports = json.RawMessage(repeatedExports) },
-			),
-
-			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
-				request.Links = json.RawMessage(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))
-				request.Exports = json.RawMessage(repeatedExports)
-			}),
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) { request.Links = json.RawMessage(twoRules) }),
 		},
 		{
 			name: "Success/LargestModules",
@@ -807,12 +789,6 @@ func TestPluginVersionPublish(t *testing.T) {
 		unstorable("Links/TargetExportOtherID", "links[order].steps.id", "pluginlinks", withLinks(
 			sceneLinks("$.beats[*].scenes[*]", "/key", "scenes"),
 		)),
-		// The first value is the one of the export, and the last one counts.
-		unstorable("Links/RepeatedMember", "links[order].steps.select", "pluginlinks", withLinks(
-			`{"order": {"rule": "sequence", "steps": {
-				"select": "$.beats[*].scenes[*]", "select": "$.beats[*]", "id": "/id", "target": "scenes"
-			}}}`,
-		)),
 		unstorable("Links/TooLarge", "links", "maxbytes", withLinks(storedLinks(pluginDocumentBytesMax+1))),
 		// A number no float64 holds breaks the shape where it stands, as a smaller one does.
 		unstorable("Links/Number", "links[order].rule", "pluginlinks", withLinks(
@@ -928,6 +904,24 @@ func TestPluginVersionPublish(t *testing.T) {
 				`{"scenes": {"name": "\ud83d", "select": "$", "id": "/id", "label": "/title"}}`,
 			)
 		}),
+		// Each repeats a name whose last value is valid, and whose first one is not: at the root, inside another
+		// object, and in another spelling.
+		unstorable("Schema/RepeatedName", "schema", "uniquenames", withSchema(`{"type": 5, "type": "object"}`)),
+		unstorable("Exports/RepeatedNameNested", "exports", "uniquenames", func(
+			request *core.PluginVersionPublishRequest,
+		) {
+			request.Exports = json.RawMessage(
+				`{"scenes": {"name": "exports.scenes", "select": 5, "select": "$", "id": "/id", "label": "/title"}}`,
+			)
+		}),
+		unstorable("Links/RepeatedNameNested", "links", "uniquenames", withLinks(
+			`{"order": {"rule": "sequence", "steps": {"select": 5, "select": "$", "id": "/id", "target": "beats"}}}`,
+		)),
+		unstorable("English/MessagesRepeatedNameEscaped", "languages[en].messages", "uniquenames", withEnglish(
+			func(english *core.PluginTranslation) {
+				english.Messages = json.RawMessage(`{"a": 5, "\u0061": "Scenes"}`)
+			},
+		)),
 		// Seventeen numbers of 16001 digits once the database writes them in full, in a document of 150 bytes.
 		invalid("Languages/OtherLanguageMessagesStoredTooLarge", "Languages[fr].Messages", "maxbytes", func(
 			request *core.PluginVersionPublishRequest,

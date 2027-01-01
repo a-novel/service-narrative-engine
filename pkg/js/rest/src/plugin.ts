@@ -227,17 +227,17 @@ export const PluginVersionPublishLanguageSchema = z.strictObject({
 export type PluginVersionPublishLanguage = z.infer<typeof PluginVersionPublishLanguageSchema>;
 
 /**
- * One whole version of a plugin, as its publisher sends it. The server also caps each JSON document at 256 KiB
- * as PostgreSQL stores it, and refuses the NUL character and what else PostgreSQL does not store. It
- * refuses a schema with a `$ref` that names anything but the schema or one of its subschemas or that holds a
- * percent-encoded character, with an `$anchor` two subschemas share, with `$dynamicRef`, `$dynamicAnchor`,
- * `$recursiveRef`, `$recursiveAnchor` or `format`, or with an `$id` or an `id` below its root. It also refuses
- * a keyword that holds its subschemas in another shape than draft 2020-12 gives it, as an `items` that holds a
- * list does, `additionalItems`, `definitions` and `dependencies`, which that draft dropped, and a JSON object
- * as the value of a keyword that holds no subschema and is not `default`, `const` or `dependentRequired`, as a
- * custom annotation. It refuses a validation keyword whose value has another type than that draft gives it, as
- * `required: "a"`, `minLength: -1` or `type: "text"`, and a `$schema` that is not that draft's or sits below
- * the root. It compiles no `pattern`. It also refuses a rule whose `target` is the name of an export, and whose
+ * One whole version of a plugin, as its publisher sends it. The server also caps each JSON document at 256 KiB as
+ * PostgreSQL stores it, and refuses the NUL character, what else PostgreSQL does not store, and an object
+ * that repeats a name. It refuses a schema with a `$ref` that names anything but the schema or one of its
+ * subschemas or that holds a percent-encoded character, with an `$anchor` two subschemas share, with `$dynamicRef`,
+ * `$dynamicAnchor`, `$recursiveRef`, `$recursiveAnchor` or `format`, or with an `$id` or an `id` below its root. It
+ * also refuses a keyword that holds its subschemas in another shape than draft 2020-12 gives it, as an `items` that
+ * holds a list does, `additionalItems`, `definitions` and `dependencies`, which that draft dropped, and a JSON
+ * object as the value of a keyword that holds no subschema and is not `default`, `const` or `dependentRequired`, as
+ * a custom annotation. It refuses a validation keyword whose value has another type than that draft gives it, as
+ * `required: "a"`, `minLength: -1` or `type: "text"`, and a `$schema` that is not that draft's or sits below the
+ * root. It compiles no `pattern`. It also refuses a rule whose `target` is the name of an export, and whose
  * `select` or `id` is not that export's.
  */
 export const PluginVersionPublishRequestSchema = z.strictObject({

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"time"
 
@@ -155,17 +154,16 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 	return nil
 }
 
-// checkPluginDocuments returns a [FieldError] unless the database stores each JSON document of a version as it
-// is, within [pluginDocumentBytes]: its schema, its exports, its rules and the messages of each language. It also
-// checks the shape of the rules, which no tag does. A version caps no depth of its own: the standard library reads
-// no document past its own limit.
+// checkPluginDocuments returns a [FieldError] at the first JSON document of a version [checkPluginDocument] refuses:
+// its schema, its exports, its rules and the messages of each language. It also checks the shape of the rules, which
+// no tag does.
 func checkPluginDocuments(request *PluginVersionPublishRequest) error {
-	err := checkDocument("schema", request.Schema, pluginDocumentBytes, math.MaxInt)
+	err := checkPluginDocument("schema", request.Schema)
 	if err != nil {
 		return err
 	}
 
-	err = checkDocument("exports", request.Exports, pluginDocumentBytes, math.MaxInt)
+	err = checkPluginDocument("exports", request.Exports)
 	if err != nil {
 		return err
 	}
@@ -184,7 +182,7 @@ func checkPluginDocuments(request *PluginVersionPublishRequest) error {
 // holds them, an object of rules by relationship, or a rule out of [pluginRuleShape]. A relationship is any text.
 // The registry reads no content, so whether a rule finds its steps in one is the host's to check.
 func checkPluginLinks(links, exports json.RawMessage) error {
-	err := checkDocument("links", links, pluginDocumentBytes, math.MaxInt)
+	err := checkPluginDocument("links", links)
 	if err != nil {
 		return err
 	}
@@ -214,8 +212,6 @@ func checkPluginLinks(links, exports json.RawMessage) error {
 // export and select other items than it. One address then means one item, whichever way a host reads it. It takes
 // rules and exports that already have their shape.
 func checkPluginLinkTargets(rules map[string]any, exports json.RawMessage) error {
-	// A document may repeat a member, and its last value counts. A struct would read each value, and refuse a first
-	// one of another type.
 	var exported map[string]any
 
 	err := json.Unmarshal(exports, &exported)
