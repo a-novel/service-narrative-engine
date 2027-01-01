@@ -25,15 +25,26 @@ export function maxChars(max: number) {
  * Validates an object whose names follow `name`, any text by default, and whose values follow `value`, and keeps every
  * name. `z.record` drops the name `__proto__` without an error, so a caller would read fewer members than the server
  * sent, and would publish one the schema never checked.
+ *
+ * It checks the object and returns it as it came. So `value` may only check: what it trims, strips or adds is lost.
  */
-export function recordOf<Value extends z.ZodType>(value: Value, name: z.ZodType<string, string> = z.string()) {
+export function recordOf<Value>(value: z.ZodType<Value, Value>, name: z.ZodType<string, string> = z.string()) {
+  const record = z.record(z.string(), z.unknown());
+  // Unlike an object, a Map holds __proto__ as it holds any other name.
+  const entries = z.map(name, value);
+  const { type, propertyNames, additionalProperties } = z.record(name, value).toJSONSchema();
+
   return z
-    .custom<Record<string, z.input<Value>>>((input) => z.record(z.string(), z.unknown()).safeParse(input).success, {
-      error: "Invalid input: expected record",
+    .unknown()
+    .check((payload) => {
+      const object = record.safeParse(payload.value, { reportInput: true });
+      const { error } = object.success
+        ? entries.safeParse(new Map(Object.entries(payload.value as object)), { reportInput: true })
+        : object;
+
+      if (error) payload.issues.push(...(error.issues as z.core.$ZodRawIssue[]));
     })
-    .transform((record) => new Map(Object.entries(record)))
-    .pipe(z.map(name, value))
-    .transform((entries) => Object.fromEntries(entries));
+    .meta({ type, propertyNames, additionalProperties }) as z.ZodType<Record<string, Value>, Record<string, Value>>;
 }
 
 /** Counts the code points of a string. A surrogate pair, two UTF-16 code units, counts once. */

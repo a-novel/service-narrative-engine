@@ -14,6 +14,7 @@ import {
   PluginLinksSchema,
   type PluginManifest,
   type PluginMessages,
+  PluginMessagesSchema,
   PluginMessagesUpdateRequestSchema,
   type PluginVersionChecksums,
   PluginVersionPublishLanguageSchema,
@@ -425,6 +426,88 @@ describe("PluginMessagesUpdateRequestSchema", () => {
 
     expect(JSON.stringify(PluginMessagesUpdateRequestSchema.parse(request).languages)).toBe(languages);
   });
+});
+
+describe("the schemas that hold a record", () => {
+  const names = JSON.parse('{"a":"A","__proto__":"B","constructor":"C"}');
+  const languages = { en: { ...english, messages: names } };
+
+  // What a record of each kind exports: names that are any text, and the schema of a value.
+  const text = { type: "string" };
+  const documentOf = { type: "object", propertyNames: text, additionalProperties: {} };
+  const languagesOf = {
+    type: "object",
+    propertyNames: text,
+    additionalProperties: {
+      type: "object",
+      properties: { messages: documentOf },
+      required: ["title", "description", "messages"],
+      additionalProperties: false,
+    },
+  };
+
+  const cases = [
+    {
+      name: "PluginMessagesSchema",
+      schema: PluginMessagesSchema,
+      value: { language: "en", ...english, messages: names },
+      properties: { messages: documentOf },
+    },
+    {
+      name: "PluginVersionPublishRequestSchema",
+      schema: PluginVersionPublishRequestSchema,
+      value: versionOf("1.0.0", {
+        schema: names,
+        links: JSON.parse(`{"__proto__":${JSON.stringify(links.order)}}`),
+        languages,
+      }),
+      properties: {
+        schema: documentOf,
+        exports: {
+          type: "object",
+          propertyNames: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]*$" },
+          additionalProperties: {
+            type: "object",
+            required: ["name", "select", "id", "label"],
+            additionalProperties: false,
+          },
+        },
+        links: {
+          type: "object",
+          propertyNames: text,
+          additionalProperties: { type: "object", required: ["rule", "steps"], additionalProperties: false },
+        },
+        languages: languagesOf,
+      },
+    },
+    {
+      name: "PluginMessagesUpdateRequestSchema",
+      schema: PluginMessagesUpdateRequestSchema,
+      value: { plugin, version: "1.0.0", languages },
+      properties: { languages: languagesOf },
+    },
+  ];
+
+  for (const { name, schema, value, properties } of cases) {
+    it(`encodes what ${name} decodes, every name included`, () => {
+      const decoded = schema.parse(value);
+      expect(JSON.stringify(decoded)).toContain('"__proto__"');
+      expect(JSON.stringify(schema.encode(decoded as never))).toBe(JSON.stringify(decoded));
+    });
+
+    it(`exports ${name} as a JSON Schema`, () => {
+      expect(schema.toJSONSchema()).toMatchObject({ type: "object", properties });
+    });
+  }
+
+  for (const { name, schema, value } of cases.filter(({ properties }) => "languages" in properties)) {
+    for (const languages of [undefined, null, "en", []]) {
+      it(`refuses ${JSON.stringify(languages)} in place of the languages of ${name}`, () => {
+        const { error } = schema.safeParse({ ...value, languages });
+        expect(error?.issues).toMatchObject([{ code: "invalid_type", expected: "record", path: ["languages"] }]);
+      });
+    }
+  }
 });
 
 describe("PluginVersionPublishLanguageSchema", () => {
