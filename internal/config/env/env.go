@@ -158,7 +158,7 @@ var (
 		getEnv("REST_RATE_LIMIT_PLUGIN_CHECKSUMS_READ"), RestRateLimitPluginChecksumsReadDefault, httpf.ParseRate,
 	)
 
-	// MaxContentSize caps the content of an instance, in bytes of JSON.
+	// MaxContentSize caps the content of an instance, in bytes of JSON as the database stores it.
 	MaxContentSize = config.LoadEnv(getEnv("MAX_CONTENT_SIZE"), MaxContentSizeDefault, strconv.Atoi)
 	// MaxDocumentDepth caps how deep a content nests its arrays and objects.
 	MaxDocumentDepth = config.LoadEnv(getEnv("MAX_DOCUMENT_DEPTH"), MaxDocumentDepthDefault, strconv.Atoi)
@@ -168,7 +168,7 @@ var (
 	)
 	// MaxLinks caps how many links an instance stores.
 	MaxLinks = config.LoadEnv(getEnv("MAX_LINKS"), MaxLinksDefault, strconv.Atoi)
-	// MaxLinksSize caps the links of an instance, in bytes of JSON.
+	// MaxLinksSize caps the links of an instance, in bytes of JSON as the database stores it.
 	MaxLinksSize = config.LoadEnv(getEnv("MAX_LINKS_SIZE"), MaxLinksSizeDefault, strconv.Atoi)
 	// MaxLinkTargetLength caps the target of either end of a link, in characters.
 	MaxLinkTargetLength = config.LoadEnv(getEnv("MAX_LINK_TARGET_LENGTH"), MaxLinkTargetLengthDefault, strconv.Atoi)

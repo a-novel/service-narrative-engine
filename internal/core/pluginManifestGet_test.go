@@ -23,15 +23,17 @@ func TestPluginManifestGet(t *testing.T) {
 
 	manifest := func(key dao.PluginVersionKey) *dao.PluginManifest {
 		return &dao.PluginManifest{
-			PluginVersionKey: key, Schema: []byte(`{"type": "object"}`), Exports: []byte(`{}`), HasMigration: true,
-			SchemaChecksum: "schema checksum", UIChecksum: "ui checksum", PublishedAt: createdAt,
+			PluginVersionKey: key, Schema: []byte(`{"type": "object"}`), Exports: []byte(`{}`),
+			Links: []byte(`{"order": {}}`), HasMigration: true, SchemaChecksum: "schema checksum",
+			UIChecksum: "ui checksum", PublishedAt: createdAt,
 		}
 	}
 
 	expect := func(version string) *core.PluginManifest {
 		return &core.PluginManifest{
 			Plugin: "scenes-composer", Version: version, Schema: []byte(`{"type": "object"}`), Exports: []byte(`{}`),
-			HasMigration: true, SchemaChecksum: "schema checksum", UIChecksum: "ui checksum", PublishedAt: createdAt,
+			Links: []byte(`{"order": {}}`), HasMigration: true, SchemaChecksum: "schema checksum",
+			UIChecksum: "ui checksum", PublishedAt: createdAt,
 		}
 	}
 

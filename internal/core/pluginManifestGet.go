@@ -67,6 +67,7 @@ func (service *PluginManifestGet) Exec(
 		Version:        formatPluginVersion(entity.PluginVersionKey),
 		Schema:         entity.Schema,
 		Exports:        entity.Exports,
+		Links:          entity.Links,
 		HasMigration:   entity.HasMigration,
 		SchemaChecksum: entity.SchemaChecksum,
 		UIChecksum:     entity.UIChecksum,

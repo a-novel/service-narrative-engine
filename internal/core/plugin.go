@@ -27,9 +27,8 @@ const (
 // falls back on it for a plugin that lacks the language asked for.
 const PluginLanguageEnglish = "en"
 
-// pluginDocumentBytes caps each JSON document of a version as the database stores it, with its numbers written
-// in full: its schema, its exports and the messages of a language. The tags of the requests that write one
-// hold the document to the same cap as sent.
+// pluginDocumentBytes caps each JSON document of a version as the database stores it: its schema, its exports, its
+// rules and the messages of a language. The "maxbytes" tags of the requests that write one spell the same cap.
 const pluginDocumentBytes = 262144
 
 // Plugin is a plugin of the registry, as its latest release describes it.
@@ -66,6 +65,9 @@ type PluginManifest struct {
 	Schema json.RawMessage
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// JSON object for a version that declares none.
+	Links json.RawMessage
 	// HasMigration reports whether the version ships a migration module.
 	HasMigration bool
 
@@ -118,7 +120,7 @@ type PluginTranslation struct {
 	Description string `validate:"required,notblank,max=262144,nonul"`
 	// Messages holds the translations of the plugin's interface and of its schema, by key: a JSON object of
 	// 256 KiB at most.
-	Messages json.RawMessage `validate:"required,max=262144,jsonobject"`
+	Messages json.RawMessage `validate:"required,maxbytes=262144,jsonobject"`
 }
 
 // PluginVersion is one release of a plugin, as an upgrade steps through it.
@@ -216,6 +218,19 @@ func formatPluginVersion(key dao.PluginVersionKey) string {
 	}
 
 	return version
+}
+
+// checkPluginLanguages returns a [FieldError] at the first name of languages that is no language in its one
+// spelling. It runs before the validator, which copies the names into its paths as they are.
+func checkPluginLanguages(languages map[string]PluginTranslation) error {
+	// Go randomizes the order of a map, and the first refused name is the one reported.
+	for _, name := range slices.Sorted(maps.Keys(languages)) {
+		if !isPluginLanguage(name) {
+			return &FieldError{Path: "languages" + pathKey(name), Rule: rulePluginLanguage}
+		}
+	}
+
+	return nil
 }
 
 // checkPluginTranslations returns a [FieldError] unless the database stores the messages of each language as

@@ -153,11 +153,11 @@ Document caps (images `rest`, `standalone-rest`). The server stores the document
 
 | Name                         | Description                                                                                         | Default          |
 | ---------------------------- | --------------------------------------------------------------------------------------------------- | ---------------- |
-| `MAX_CONTENT_SIZE`           | Maximum size of the content of an instance, in bytes of JSON, with each number written in full.     | `4194304` (4MiB) |
+| `MAX_CONTENT_SIZE`           | Maximum size of the content of an instance, in bytes of JSON as PostgreSQL stores it.               | `4194304` (4MiB) |
 | `MAX_DOCUMENT_DEPTH`         | How deep a content may nest its arrays and objects.                                                 | `32`             |
 | `MAX_INSTANCES_PER_PROJECT`  | Maximum instances in a project. A project that already holds more keeps them, and creates no other. | `50`             |
 | `MAX_LINKS`                  | Maximum links an instance stores.                                                                   | `20000`          |
-| `MAX_LINKS_SIZE`             | Maximum size of the links of an instance, in bytes of JSON.                                         | `2097152` (2MiB) |
+| `MAX_LINKS_SIZE`             | Maximum size of the links of an instance, in bytes of JSON as PostgreSQL stores it.                 | `2097152` (2MiB) |
 | `MAX_LINK_TARGET_LENGTH`     | Maximum length of the target of either end of a link, in characters.                                | `200`            |
 | `MAX_LINK_RELATIONSHIP_SIZE` | Maximum size of the relationship of a link, in bytes.                                               | `1024` (1KiB)    |
 

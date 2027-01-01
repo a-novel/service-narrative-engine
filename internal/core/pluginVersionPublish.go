@@ -1,13 +1,16 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/samber/lo"
@@ -42,9 +45,12 @@ type PluginVersionPublishRequest struct {
 	// JSON object as their value: any other keyword with one, as a custom annotation, is refused. Each keyword
 	// of [pluginSchemaValues] holds a value of its type, as "required" holds a list of names, and "$schema",
 	// at the root alone, names draft 2020-12. A "pattern" is not compiled.
-	Schema json.RawMessage `validate:"required,max=262144,pluginschema"`
+	Schema json.RawMessage `validate:"required,maxbytes=262144,pluginschema"`
 	// Exports holds the lists of linkable items an instance exposes, by name, in 256 KiB at most.
-	Exports json.RawMessage `validate:"required,max=262144,pluginexports"`
+	Exports json.RawMessage `validate:"required,maxbytes=262144,pluginexports"`
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship, in 256
+	// KiB at most. Nil when the version declares none.
+	Links json.RawMessage
 	// UI is the JavaScript module that renders the plugin, of 1 MiB at most.
 	UI []byte `validate:"required,min=1,max=1048576"`
 	// Migration is the JavaScript module that brings content from the previous version to this one, of 256 KiB
@@ -53,7 +59,7 @@ type PluginVersionPublishRequest struct {
 
 	// Languages holds the translations of the version by language, a BCP 47 tag in its canonical spelling, as
 	// "fr-FR" is: [PluginLanguageEnglish], and 99 other languages at most.
-	Languages map[string]PluginTranslation `validate:"required,pluginenglish,max=100,dive,keys,pluginlanguage,endkeys"`
+	Languages map[string]PluginTranslation `validate:"required,pluginenglish,max=100,dive"`
 
 	// Proof is the token the API key of the request signed for the version: a compact JWT of type "proof+jwt",
 	// of 4096 characters at most. Its claims name the plugin and the version, and carry the SHA-256 of each
@@ -69,8 +75,8 @@ type PluginVersionPublishRequest struct {
 }
 
 // PluginVersionPublish adds one version of a plugin to the registry, whole: its manifest, its modules and its
-// translations, or nothing. The schema, the exports and the modules of a version never change once published,
-// so publishing one the registry holds returns [ErrPluginVersionExists] and leaves it as it is. Its
+// translations, or nothing. The schema, the exports, the rules and the modules of a version never change once
+// published, so publishing one the registry holds returns [ErrPluginVersionExists] and leaves it as it is. Its
 // translations may be replaced, and its proof signed again.
 //
 // The route verifies its caller, an API key. The version carries a proof that key signed, which the registry
@@ -94,7 +100,12 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 		attribute.String("plugin.version", request.Version),
 	)
 
-	err := validate.Struct(request)
+	err := checkPluginLanguages(request.Languages)
+	if err != nil {
+		return otel.ReportError(span, err)
+	}
+
+	err = validate.Struct(request)
 	if err != nil {
 		return otel.ReportError(span, errors.Join(err, ErrInvalidRequest))
 	}
@@ -116,11 +127,16 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 		return otel.ReportError(span, err)
 	}
 
+	links := request.Links
+	if links == nil {
+		links = json.RawMessage(`{}`)
+	}
+
 	err = service.dao.Exec(ctx, &dao.PluginVersionInsertRequest{
 		PluginVersionKey: key,
 		Schema:           request.Schema,
 		Exports:          request.Exports,
-		Links:            json.RawMessage(`{}`),
+		Links:            links,
 		Migration:        request.Migration,
 		UI:               request.UI,
 		Proof:            lo.EmptyableToPtr(request.Proof),
@@ -140,8 +156,9 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 }
 
 // checkPluginDocuments returns a [FieldError] unless the database stores each JSON document of a version as it
-// is, within [pluginDocumentBytes]: its schema, its exports and the messages of each language. A version caps
-// no depth of its own: its tags already refused what the standard library does not read.
+// is, within [pluginDocumentBytes]: its schema, its exports, its rules and the messages of each language. It also
+// checks the shape of the rules, which no tag does. A version caps no depth of its own: the standard library reads
+// no document past its own limit.
 func checkPluginDocuments(request *PluginVersionPublishRequest) error {
 	err := checkDocument("schema", request.Schema, pluginDocumentBytes, math.MaxInt)
 	if err != nil {
@@ -153,7 +170,77 @@ func checkPluginDocuments(request *PluginVersionPublishRequest) error {
 		return err
 	}
 
+	if request.Links != nil {
+		err = checkPluginLinks(request.Links, request.Exports)
+		if err != nil {
+			return err
+		}
+	}
+
 	return checkPluginTranslations(request.Languages)
+}
+
+// checkPluginLinks returns a [FieldError] at the first place where the rules of a version break: the document that
+// holds them, an object of rules by relationship, or a rule out of [pluginRuleShape]. A relationship is any text.
+// The registry reads no content, so whether a rule finds its steps in one is the host's to check.
+func checkPluginLinks(links, exports json.RawMessage) error {
+	err := checkDocument("links", links, pluginDocumentBytes, math.MaxInt)
+	if err != nil {
+		return err
+	}
+
+	var rules map[string]any
+
+	// A number too large for a float64 breaks the shape at its own place, as any other number does.
+	decoder := json.NewDecoder(bytes.NewReader(links))
+	decoder.UseNumber()
+
+	err = decoder.Decode(&rules)
+	if err != nil || rules == nil {
+		return &FieldError{Path: "links", Rule: rulePluginLinks}
+	}
+
+	// Go randomizes the order of a map, and the first refused rule is the one reported.
+	for _, relationship := range slices.Sorted(maps.Keys(rules)) {
+		if place, broken := pluginRuleShape.broken(rules[relationship]); broken {
+			return &FieldError{Path: "links" + pathKey(relationship) + place, Rule: rulePluginLinks}
+		}
+	}
+
+	return checkPluginLinkTargets(rules, exports)
+}
+
+// checkPluginLinkTargets returns a [FieldError] at the first rule whose steps are addressed under the name of an
+// export and select other items than it. One address then means one item, whichever way a host reads it. It takes
+// rules and exports that already have their shape.
+func checkPluginLinkTargets(rules map[string]any, exports json.RawMessage) error {
+	// A document may repeat a member, and its last value counts. A struct would read each value, and refuse a first
+	// one of another type.
+	var exported map[string]any
+
+	err := json.Unmarshal(exports, &exported)
+	if err != nil {
+		return fmt.Errorf("decode the exports: %w", err)
+	}
+
+	for _, relationship := range slices.Sorted(maps.Keys(rules)) {
+		rule, _ := rules[relationship].(map[string]any)
+		steps, _ := rule["steps"].(map[string]any)
+		target, _ := steps["target"].(string)
+
+		export, isExport := exported[target].(map[string]any)
+		if !isExport {
+			continue
+		}
+
+		for _, member := range []string{pluginSelectMember, "id"} {
+			if steps[member] != export[member] {
+				return &FieldError{Path: "links" + pathKey(relationship) + ".steps." + member, Rule: rulePluginLinks}
+			}
+		}
+	}
+
+	return nil
 }
 
 // checkProof returns a [FieldError] at proof unless the proof of a version vouches for it: the API key of the

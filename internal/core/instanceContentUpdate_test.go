@@ -46,6 +46,17 @@ func TestInstanceContentUpdate(t *testing.T) {
 	// atCap is a document of exactly the most bytes the tests allow.
 	atCap := `"` + strings.Repeat("a", caps.ContentBytes-2) + `"`
 
+	// listAtCap is one too, sent without a space: the database writes one after each of its 20 commas.
+	listAtCap := `[10` + strings.Repeat(`,0`, 20) + `]`
+
+	// escapedAtCap is one too, sent in 96 bytes. The database keeps the escape of a quote, of a backslash and of a
+	// control character, writes the short one when JSON has it, and writes any other character in UTF-8.
+	escapedAtCap := `"` + strings.Repeat("a", 24) +
+		`\"\u0022\\\u005c\n\u000a\b\f\r\t\u0001\u001f` + // 10 of two bytes, and 2 of six.
+		`\u0061\/\u002f\u007f` + // 4 of one byte.
+		`\u00e9` + // Of two bytes.
+		`"`
+
 	// longestVersion is a version of exactly the most characters an instance pins.
 	longestVersion := "1.2.0-" + strings.Repeat("a", core.InstanceVersionMax-len("1.2.0-"))
 
@@ -156,6 +167,64 @@ func TestInstanceContentUpdate(t *testing.T) {
 			expect: coreDescriptor(),
 		},
 		{
+			name: "Success/MostBytesSpaced",
+
+			request: withContent(listAtCap),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
+			// The database drops the whitespace a document was sent with, so none of it counts.
+			name: "Success/MostBytesIndented",
+
+			request: withContent("\r\n" + strings.ReplaceAll(listAtCap, ",", " ,\r\n\t\t") + "\n"),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
+			// A colon, a comma and a space of a string are the writer's.
+			name: "Success/MostBytesPunctuated",
+
+			request: withContent(`"` + strings.Repeat(":, ", (len(atCap)-2)/3) + `:,"`),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
+			name: "Success/MostBytesEscaped",
+
+			request: withContent(escapedAtCap),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
+			// 8 characters past the Basic Multilingual Plane, each sent in 12 bytes and stored in 4, and 10 of three.
+			name: "Success/MostBytesEscapedWide",
+
+			request: withContent(`"` + strings.Repeat(`\ud83d\ude00`, 8) + strings.Repeat(`\u20ac`, 10) + `"`),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   &daoMock[*dao.InstanceDescriptor]{resp: daoDescriptor()},
+			bytesMock: withinBudget,
+
+			expect: coreDescriptor(),
+		},
+		{
 			name: "Success/Exponents",
 
 			request: withContent(`{"a":[1.5e-7,-2E+3,0.25]}`),
@@ -215,6 +284,38 @@ func TestInstanceContentUpdate(t *testing.T) {
 			name: "Error/Content/TooLarge",
 
 			request: withContent(atCap[:len(atCap)-1] + `a"`),
+
+			expectErr:   core.ErrInvalidRequest,
+			expectField: &core.FieldError{Path: "content", Rule: "maxbytes"},
+		},
+		{
+			name: "Error/Content/TooLargeSpaced",
+
+			request: withContent(strings.Replace(listAtCap, ",0", ",10", 1)),
+
+			expectErr:   core.ErrInvalidRequest,
+			expectField: &core.FieldError{Path: "content", Rule: "maxbytes"},
+		},
+		{
+			name: "Error/Content/TooLargePunctuated",
+
+			request: withContent(`"` + strings.Repeat(":, ", (len(atCap)-2)/3) + `:, "`),
+
+			expectErr:   core.ErrInvalidRequest,
+			expectField: &core.FieldError{Path: "content", Rule: "maxbytes"},
+		},
+		{
+			name: "Error/Content/TooLargeEscaped",
+
+			request: withContent(strings.Replace(escapedAtCap, `"a`, `"aa`, 1)),
+
+			expectErr:   core.ErrInvalidRequest,
+			expectField: &core.FieldError{Path: "content", Rule: "maxbytes"},
+		},
+		{
+			name: "Error/Content/TooLargeEscapedWide",
+
+			request: withContent(`"a` + strings.Repeat(`\ud83d\ude00`, 8) + strings.Repeat(`\u20ac`, 10) + `"`),
 
 			expectErr:   core.ErrInvalidRequest,
 			expectField: &core.FieldError{Path: "content", Rule: "maxbytes"},

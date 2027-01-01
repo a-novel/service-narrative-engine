@@ -130,8 +130,8 @@ func TestPluginMessagesUpdate(t *testing.T) {
 		// expectRule the rule it breaks.
 		expectField string
 		expectRule  string
-		// expectRefused is the document the database would not store as it is, by its path in the body, and
-		// the rule it breaks.
+		// expectRefused is what the registry does not store, as a document the database would change, by its path
+		// in the body, and the rule it breaks.
 		expectRefused *core.FieldError
 	}
 
@@ -286,17 +286,22 @@ func TestPluginMessagesUpdate(t *testing.T) {
 		invalid("Languages/Missing", "Languages", "required", withLanguages(nil)),
 		invalid("Languages/None", "Languages", "min", withLanguages(map[string]core.PluginTranslation{})),
 		invalid("Languages/TooMany", "Languages", "max", withLanguages(manyLanguages(101))),
-		// PluginVersionPublish covers each spelling the rule refuses. This proves the write holds its languages
-		// to it.
-		invalid("Languages/OtherSpelling", "Languages[fr_fr]", "pluginlanguage", withLanguages(
-			map[string]core.PluginTranslation{"fr_fr": french},
-		)),
 		// PluginVersionPublish covers each rule of a translation. This proves that each language of the request
 		// takes them.
 		invalid("Languages/BlankTitle", "Languages[fr].Title", "notblank", withLanguages(
 			map[string]core.PluginTranslation{"en": english, "fr": blank},
 		)),
 
+		{
+			// PluginVersionPublish covers each spelling the rule refuses. This proves the write holds its languages
+			// to it.
+			name: "Error/Languages/OtherSpelling",
+
+			request: valid(withLanguages(map[string]core.PluginTranslation{"fr_fr": french})),
+
+			expectErr:     core.ErrInvalidRequest,
+			expectRefused: &core.FieldError{Path: "languages[fr_fr]", Rule: "pluginlanguage"},
+		},
 		{
 			// InstanceContentUpdate covers each rule of the document check. This proves that the messages of each
 			// language take it, under their path in the body.

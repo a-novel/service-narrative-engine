@@ -35,6 +35,12 @@ import (
 //go:embed testdata/plugin.exports.cases.json
 var pluginExportsCases []byte
 
+// pluginLinksCases holds the documents the rules of a version accept or refuse, each refused one with its place in
+// the body. The JS client's tests run the same file, so both validators agree on every case.
+//
+//go:embed testdata/plugin.links.cases.json
+var pluginLinksCases []byte
+
 // The caps of a published version: 1 MiB for the UI module, 256 KiB for each other document, and 4096
 // characters for the proof.
 const (
@@ -311,8 +317,8 @@ func TestPluginVersionPublish(t *testing.T) {
 		}
 	}
 
-	// unstorable returns a case for a request whose document the database would not store as it is, naming
-	// the document by its path in the body and the rule it breaks.
+	// unstorable returns a case for a request that holds what the registry does not store, as a document the
+	// database would change, naming it by its path in the body and the rule it breaks.
 	unstorable := func(name, path, rule string, change func(request *core.PluginVersionPublishRequest)) testCase {
 		return testCase{
 			name: "Error/" + name, request: valid(change),
@@ -322,6 +328,43 @@ func TestPluginVersionPublish(t *testing.T) {
 
 	withSchema := func(schema string) func(request *core.PluginVersionPublishRequest) {
 		return func(request *core.PluginVersionPublishRequest) { request.Schema = json.RawMessage(schema) }
+	}
+
+	withLinks := func(links string) func(request *core.PluginVersionPublishRequest) {
+		return func(request *core.PluginVersionPublishRequest) { request.Links = json.RawMessage(links) }
+	}
+
+	// sceneLinks returns a rule that addresses its steps under target.
+	sceneLinks := func(selector, id, target string) string {
+		return `{"order": {"rule": "sequence", "steps": {"select": "` + selector + `", "id": "` + id +
+			`", "target": "` + target + `"}}}`
+	}
+
+	// JSON lets an object repeat a member. The last value counts, as the database reads it.
+	const (
+		repeatedLinks = `{"order": {"rule": "sequence", "steps": 5, "steps": {
+			"select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "target": "scenes"
+		}}}`
+		repeatedExports = `{"scenes": {
+			"name": "exports.scenes", "select": 5, "select": "$.beats[*].scenes[*]", "id": "/id", "label": "/title"
+		}}`
+	)
+
+	// storedLinks returns one rule the database stores in size bytes, sent without a space: the database writes one
+	// after each of its 6 colons and 3 commas. Its relationship pads it.
+	storedLinks := func(size int) string {
+		const spaces, rest = 9, `":{"rule":"sequence","steps":{"select":"$","id":"","target":"a"}}}`
+
+		return `{"` + strings.Repeat("a", size-spaces-len(`{"`+rest)) + rest
+	}
+
+	// indented returns a document over several lines, with more whitespace than the database writes.
+	indented := func(document string) string {
+		var lines bytes.Buffer
+
+		require.NoError(t, json.Indent(&lines, []byte(document), "\t", "\t"))
+
+		return lines.String()
 	}
 
 	withEnglish := func(change func(english *core.PluginTranslation)) func(*core.PluginVersionPublishRequest) {
@@ -336,6 +379,14 @@ func TestPluginVersionPublish(t *testing.T) {
 	// A document of exactly size bytes: a JSON object whose one member pads it.
 	document := func(size int) json.RawMessage {
 		return json.RawMessage(`{"pad": "` + strings.Repeat("a", size-len(`{"pad": ""}`)) + `"}`)
+	}
+
+	// escaped returns a document the database stores in size bytes, sent with each character of two bytes as an
+	// escape of six.
+	escaped := func(size int) json.RawMessage {
+		pad := size - len(`{"pad": ""}`)
+
+		return json.RawMessage(`{"pad": "` + strings.Repeat(`\u00e9`, pad/2) + strings.Repeat("a", pad%2) + `"}`)
 	}
 
 	// A schema whose items nest depth times, around a last subschema.
@@ -429,6 +480,72 @@ func TestPluginVersionPublish(t *testing.T) {
 			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) { request.Exports = json.RawMessage(`{}`) }),
 		},
 		{
+			name: "Success/Links",
+
+			request: valid(withLinks(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))
+			}),
+		},
+		{
+			// Steps under a name no export has select what they want.
+			name: "Success/Links/TargetNoExport",
+
+			request: valid(withLinks(sceneLinks("$.beats[*]", "/key", "beats"))),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*]", "/key", "beats"))
+			}),
+		},
+		{
+			name: "Success/Links/Largest",
+
+			request: valid(withLinks(storedLinks(pluginDocumentBytesMax))),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(storedLinks(pluginDocumentBytesMax))
+			}),
+		},
+		{
+			// The whitespace a publisher adds takes no room in the registry, so none of it counts.
+			name: "Success/LargestIndented",
+
+			request: valid(
+				withLinks(indented(storedLinks(pluginDocumentBytesMax))),
+				func(request *core.PluginVersionPublishRequest) {
+					request.Schema = json.RawMessage(indented(string(document(pluginDocumentBytesMax))))
+				},
+			),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(indented(storedLinks(pluginDocumentBytesMax)))
+				request.Schema = json.RawMessage(indented(string(document(pluginDocumentBytesMax))))
+			}),
+		},
+		{
+			name: "Success/Links/RepeatedMember",
+
+			request: valid(withLinks(repeatedLinks)),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(repeatedLinks)
+			}),
+		},
+		{
+			name: "Success/Links/RepeatedExportMember",
+
+			request: valid(
+				withLinks(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes")),
+				func(request *core.PluginVersionPublishRequest) { request.Exports = json.RawMessage(repeatedExports) },
+			),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Links = json.RawMessage(sceneLinks("$.beats[*].scenes[*]", "/id", "scenes"))
+				request.Exports = json.RawMessage(repeatedExports)
+			}),
+		},
+		{
 			name: "Success/LargestModules",
 
 			request: valid(func(request *core.PluginVersionPublishRequest) {
@@ -461,6 +578,23 @@ func TestPluginVersionPublish(t *testing.T) {
 					Description: strings.Repeat("a", pluginDocumentBytesMax),
 					Messages:    document(pluginDocumentBytesMax),
 				}}
+			}),
+		},
+		{
+			// A publisher may escape any character, and the database stores it in UTF-8.
+			name: "Success/LargestEscaped",
+
+			request: valid(
+				func(request *core.PluginVersionPublishRequest) { request.Schema = escaped(pluginDocumentBytesMax) },
+				withEnglish(func(english *core.PluginTranslation) { english.Messages = escaped(pluginDocumentBytesMax) }),
+			),
+
+			daoRequest: stored(func(request *dao.PluginVersionInsertRequest) {
+				largest := english
+				largest.Messages = escaped(pluginDocumentBytesMax)
+
+				request.Schema = escaped(pluginDocumentBytesMax)
+				request.Languages = []dao.PluginVersionInsertLanguage{daoLanguage("en", largest)}
 			}),
 		},
 		{
@@ -619,7 +753,7 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("Schema/Missing", "Schema", "required", func(request *core.PluginVersionPublishRequest) {
 			request.Schema = nil
 		}),
-		invalid("Schema/TooLarge", "Schema", "max", func(request *core.PluginVersionPublishRequest) {
+		invalid("Schema/TooLarge", "Schema", "maxbytes", func(request *core.PluginVersionPublishRequest) {
 			request.Schema = document(pluginDocumentBytesMax + 1)
 		}),
 		invalid("Schema/Null", "Schema", "pluginschema", withSchema(`null`)),
@@ -643,7 +777,13 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("Exports/Missing", "Exports", "required", func(request *core.PluginVersionPublishRequest) {
 			request.Exports = nil
 		}),
-		invalid("Exports/TooLarge", "Exports", "max", func(request *core.PluginVersionPublishRequest) {
+		invalid("Schema/TooLargeEscaped", "Schema", "maxbytes", func(request *core.PluginVersionPublishRequest) {
+			request.Schema = escaped(pluginDocumentBytesMax + 1)
+		}),
+		invalid("English/MessagesTooLargeEscaped", "Languages[en].Messages", "maxbytes", withEnglish(
+			func(english *core.PluginTranslation) { english.Messages = escaped(pluginDocumentBytesMax + 1) },
+		)),
+		invalid("Exports/TooLarge", "Exports", "maxbytes", func(request *core.PluginVersionPublishRequest) {
 			request.Exports = document(pluginDocumentBytesMax + 1)
 		}),
 		// The shared cases of the exports, below, cover each rule of an export.
@@ -658,6 +798,31 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("Exports/NotJSON", "Exports", "pluginexports", func(request *core.PluginVersionPublishRequest) {
 			request.Exports = json.RawMessage(`{"scenes":`)
 		}),
+
+		// Under the name of an export, the steps are the items of that export. The shared cases of the rules, below,
+		// cover the shape of a rule.
+		unstorable("Links/TargetExportOtherSelect", "links[order].steps.select", "pluginlinks", withLinks(
+			sceneLinks("$.beats[*]", "/id", "scenes"),
+		)),
+		unstorable("Links/TargetExportOtherID", "links[order].steps.id", "pluginlinks", withLinks(
+			sceneLinks("$.beats[*].scenes[*]", "/key", "scenes"),
+		)),
+		// The first value is the one of the export, and the last one counts.
+		unstorable("Links/RepeatedMember", "links[order].steps.select", "pluginlinks", withLinks(
+			`{"order": {"rule": "sequence", "steps": {
+				"select": "$.beats[*].scenes[*]", "select": "$.beats[*]", "id": "/id", "target": "scenes"
+			}}}`,
+		)),
+		unstorable("Links/TooLarge", "links", "maxbytes", withLinks(storedLinks(pluginDocumentBytesMax+1))),
+		// A number no float64 holds breaks the shape where it stands, as a smaller one does.
+		unstorable("Links/Number", "links[order].rule", "pluginlinks", withLinks(
+			`{"order": {"rule": 2, "steps": {"select": "$", "id": "", "target": "a"}}}`,
+		)),
+		unstorable("Links/NumberPastFloat", "links[order].rule", "pluginlinks", withLinks(
+			`{"order": {"rule": 1e400, "steps": {"select": "$", "id": "", "target": "a"}}}`,
+		)),
+		unstorable("Links/NotJSON", "links", "json", withLinks(`{"order":`)),
+		unstorable("Links/Unstorable", "links", "nonul", withLinks(`{"a\u0000b": {}}`)),
 
 		invalid("UI/Missing", "UI", "required", func(request *core.PluginVersionPublishRequest) {
 			request.UI = nil
@@ -691,13 +856,13 @@ func TestPluginVersionPublish(t *testing.T) {
 			request.Languages = map[string]core.PluginTranslation{"fr": french}
 		}),
 		// The registry reads English as "en", in that spelling.
-		invalid("Languages/EnglishOtherSpelling", "Languages", "pluginenglish", func(
+		invalid("Languages/EnglishOfARegion", "Languages", "pluginenglish", func(
 			request *core.PluginVersionPublishRequest,
 		) {
-			request.Languages = map[string]core.PluginTranslation{"EN": english, "en-US": english}
+			request.Languages = map[string]core.PluginTranslation{"en-US": english}
 		}),
 		invalid("Languages/TooMany", "Languages", "max", manyLanguages(101)),
-		invalid("Languages/NotATag", "Languages[french!]", "pluginlanguage", func(
+		unstorable("Languages/NotATag", "languages[french!]", "pluginlanguage", func(
 			request *core.PluginVersionPublishRequest,
 		) {
 			request.Languages["french!"] = french
@@ -735,7 +900,7 @@ func TestPluginVersionPublish(t *testing.T) {
 		invalid("English/NoMessages", "Languages[en].Messages", "required", withEnglish(
 			func(english *core.PluginTranslation) { english.Messages = nil },
 		)),
-		invalid("English/MessagesTooLarge", "Languages[en].Messages", "max", withEnglish(
+		invalid("English/MessagesTooLarge", "Languages[en].Messages", "maxbytes", withEnglish(
 			func(english *core.PluginTranslation) {
 				english.Messages = document(pluginDocumentBytesMax + 1)
 			},
@@ -764,7 +929,7 @@ func TestPluginVersionPublish(t *testing.T) {
 			)
 		}),
 		// Seventeen numbers of 16001 digits once the database writes them in full, in a document of 150 bytes.
-		unstorable("Languages/OtherLanguageMessagesStoredTooLarge", "languages[fr].messages", "maxbytes", func(
+		invalid("Languages/OtherLanguageMessagesStoredTooLarge", "Languages[fr].Messages", "maxbytes", func(
 			request *core.PluginVersionPublishRequest,
 		) {
 			grown := french
@@ -776,10 +941,45 @@ func TestPluginVersionPublish(t *testing.T) {
 	// A language has one spelling in the registry, the canonical one of its tag: lowercase "en", a hyphen in
 	// "fr-FR", "he" for the deprecated "iw", and "tlh" for the grandfathered "i-klingon".
 	for _, language := range []string{"EN", "fr_fr", "iw", "i-klingon"} {
-		testCases = append(testCases, invalid(
-			"Languages/OtherSpelling/"+language, "Languages["+language+"]", "pluginlanguage",
+		testCases = append(testCases, unstorable(
+			"Languages/OtherSpelling/"+language, "languages["+language+"]", "pluginlanguage",
 			func(request *core.PluginVersionPublishRequest) { request.Languages[language] = french },
 		))
+	}
+
+	// The publisher chooses a relationship, a member the rules do not know and the name of a language. A path writes
+	// one as a JSON string when it would read as more of the path, and as it is otherwise.
+	for name, written := range map[string]string{
+		"order": `order`, "an order": `an order`, "l'été": `l'été`, "a/b": `a/b`, "__proto__": `__proto__`,
+
+		"": `""`, "steps.select": `"steps.select"`, "a[0": `"a[0"`, "a]": `"a]"`, `a"b`: `"a\"b"`, `a\b`: `"a\\b"`,
+		"a\nb": `"a\nb"`, "a\x1fb": `"a\u001fb"`, "a\x7fb": "\"a\x7fb\"", "<a.b>": `"<a.b>"`,
+	} {
+		encoded, err := json.Marshal(name)
+		require.NoError(t, err)
+
+		const steps = `"steps": {"select": "$", "id": "", "target": "a"}`
+
+		member := "." + name
+		if written != name {
+			member = "[" + written + "]"
+		}
+
+		testCases = append(
+			testCases,
+			unstorable("Links/RelationshipNamed/"+written, "links["+written+"].steps.select", "pluginlinks", withLinks(
+				strings.Replace(sceneLinks("$..a", "/id", "a"), `"order"`, string(encoded), 1),
+			)),
+			unstorable("Links/RelationshipOfAnExportNamed/"+written, "links["+written+"].steps.select", "pluginlinks",
+				withLinks(strings.Replace(sceneLinks("$.beats[*]", "/id", "scenes"), `"order"`, string(encoded), 1)),
+			),
+			unstorable("Links/MemberNamed/"+written, "links[order]"+member, "pluginlinks", withLinks(
+				`{"order": {"rule": "sequence", `+steps+`, `+string(encoded)+`: 1}}`,
+			)),
+			unstorable("Languages/Named/"+written, "languages["+written+"]", "pluginlanguage",
+				func(request *core.PluginVersionPublishRequest) { request.Languages[name] = french },
+			),
+		)
 	}
 
 	// A reference names the schema or one of its subschemas, and nothing else a host could read as one.
@@ -1003,6 +1203,36 @@ func TestPluginVersionPublish(t *testing.T) {
 			})
 		} else {
 			shared.expectErr, shared.expectField, shared.expectRule = core.ErrInvalidRequest, "Exports", "pluginexports"
+		}
+
+		testCases = append(testCases, shared)
+	}
+
+	// The shared cases of the rules do too. Their version has no export, so no step takes the name of one.
+	var linksCases []struct {
+		Name     string          `json:"name"`
+		Refused  string          `json:"refused"`
+		Document json.RawMessage `json:"document"`
+	}
+
+	require.NoError(t, json.Unmarshal(pluginLinksCases, &linksCases))
+	require.NotEmpty(t, linksCases)
+
+	for _, linksCase := range linksCases {
+		shared := testCase{
+			name: "Links/" + linksCase.Name,
+			request: valid(func(request *core.PluginVersionPublishRequest) {
+				request.Exports, request.Links = json.RawMessage(`{}`), linksCase.Document
+			}),
+		}
+
+		if linksCase.Refused == "" {
+			shared.daoRequest = stored(func(request *dao.PluginVersionInsertRequest) {
+				request.Exports, request.Links = json.RawMessage(`{}`), linksCase.Document
+			})
+		} else {
+			shared.expectErr = core.ErrInvalidRequest
+			shared.expectRefused = &core.FieldError{Path: linksCase.Refused, Rule: "pluginlinks"}
 		}
 
 		testCases = append(testCases, shared)

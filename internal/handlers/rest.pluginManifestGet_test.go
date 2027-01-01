@@ -23,8 +23,8 @@ func TestRestPluginManifestGet(t *testing.T) {
 
 	manifest := &core.PluginManifest{
 		Plugin: "scenes-composer", Version: "1.10.0", Schema: []byte(`{"type": "object"}`),
-		Exports: []byte(`{"scenes": {"id": "/id"}}`), HasMigration: true, SchemaChecksum: "schema checksum",
-		UIChecksum: "ui checksum", PublishedAt: createdAt,
+		Exports: []byte(`{"scenes": {"id": "/id"}}`), Links: []byte(`{"order": {"rule": "sequence"}}`),
+		HasMigration: true, SchemaChecksum: "schema checksum", UIChecksum: "ui checksum", PublishedAt: createdAt,
 	}
 
 	signed := *manifest
@@ -51,7 +51,8 @@ func TestRestPluginManifestGet(t *testing.T) {
 			expectStatus: http.StatusOK,
 			expectResponse: map[string]any{
 				"plugin": "scenes-composer", "version": "1.10.0", "schema": map[string]any{"type": "object"},
-				"exports": map[string]any{"scenes": map[string]any{"id": "/id"}}, "hasMigration": true,
+				"exports": map[string]any{"scenes": map[string]any{"id": "/id"}},
+				"links":   map[string]any{"order": map[string]any{"rule": "sequence"}}, "hasMigration": true,
 				"schemaChecksum": "schema checksum", "uiChecksum": "ui checksum",
 				"publishedAt": "2021-01-01T00:00:00Z",
 			},
@@ -66,7 +67,8 @@ func TestRestPluginManifestGet(t *testing.T) {
 			expectStatus: http.StatusOK,
 			expectResponse: map[string]any{
 				"plugin": "scenes-composer", "version": "1.10.0", "schema": map[string]any{"type": "object"},
-				"exports": map[string]any{"scenes": map[string]any{"id": "/id"}}, "hasMigration": true,
+				"exports": map[string]any{"scenes": map[string]any{"id": "/id"}},
+				"links":   map[string]any{"order": map[string]any{"rule": "sequence"}}, "hasMigration": true,
 				"schemaChecksum": "schema checksum", "uiChecksum": "ui checksum",
 				"proof": "header.claims.signature", "apiKeyID": "publisher-key",
 				"publishedAt": "2021-01-01T00:00:00Z",

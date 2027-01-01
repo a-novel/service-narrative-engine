@@ -35,7 +35,7 @@ type PluginMessagesUpdateRequest struct {
 
 	// Languages holds the translations to store by language, a BCP 47 tag in its canonical spelling, as "fr-FR"
 	// is: 1 to 100 languages, and not necessarily [PluginLanguageEnglish].
-	Languages map[string]PluginTranslation `validate:"required,min=1,max=100,dive,keys,pluginlanguage,endkeys"`
+	Languages map[string]PluginTranslation `validate:"required,min=1,max=100,dive"`
 
 	// IssuedAt is the "iat" of the request token an API key signed for the write, in whole seconds. Zero for a
 	// request the route took without a token, as a local stack does. The route sets it, never the caller.
@@ -75,7 +75,12 @@ func (service *PluginMessagesUpdate) Exec(ctx context.Context, request *PluginMe
 		attribute.String("plugin.version", request.Version),
 	)
 
-	err := validate.Struct(request)
+	err := checkPluginLanguages(request.Languages)
+	if err != nil {
+		return otel.ReportError(span, err)
+	}
+
+	err = validate.Struct(request)
 	if err != nil {
 		return otel.ReportError(span, errors.Join(err, ErrInvalidRequest))
 	}
