@@ -12,6 +12,7 @@ WITH
         prerelease,
         schema,
         exports,
+        links,
         migration,
         ui,
         proof,
@@ -28,12 +29,13 @@ WITH
         ?4,
         ?5::jsonb,
         ?6::jsonb,
-        ?7,
+        ?7::jsonb,
         ?8,
         ?9,
         ?10,
         ?11,
-        ?12
+        ?12,
+        ?13
       )
     RETURNING
       plugin,
@@ -67,8 +69,8 @@ SELECT
 FROM
   version,
   unnest(
-    ARRAY[?13]::text[],
     ARRAY[?14]::text[],
     ARRAY[?15]::text[],
-    ARRAY[?16]::text[]
+    ARRAY[?16]::text[],
+    ARRAY[?17]::text[]
   ) AS data (language, title, description, messages);

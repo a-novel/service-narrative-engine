@@ -35,7 +35,7 @@ func TestPgPluginVersionInsert(t *testing.T) {
 	) *dao.PluginVersionInsertRequest {
 		return &dao.PluginVersionInsertRequest{
 			PluginVersionKey: key, Schema: json.RawMessage(pluginSchemaNext), Exports: json.RawMessage(pluginExports),
-			Migration: migration, UI: pluginUI(key), Languages: languages, Now: now,
+			Links: json.RawMessage(noPluginLinks), Migration: migration, UI: pluginUI(key), Languages: languages, Now: now,
 		}
 	}
 
@@ -43,7 +43,7 @@ func TestPgPluginVersionInsert(t *testing.T) {
 	stored := func(request *dao.PluginVersionInsertRequest) (*dao.PluginVersion, []*dao.PluginMessages) {
 		version := &dao.PluginVersion{
 			PluginVersionKey: request.PluginVersionKey, Schema: request.Schema, Exports: request.Exports,
-			Migration: request.Migration, UI: request.UI, Proof: request.Proof, APIKeyID: request.APIKeyID,
+			Links: request.Links, Migration: request.Migration, UI: request.UI, Proof: request.Proof, APIKeyID: request.APIKeyID,
 			MessagesIssuedAt: request.IssuedAt, PublishedAt: request.Now,
 		}
 
@@ -61,6 +61,9 @@ func TestPgPluginVersionInsert(t *testing.T) {
 	signed := request(composer1110, pluginMigration(composer1110), english)
 	signed.Proof, signed.APIKeyID = new(pluginProof), new(pluginAPIKeyID)
 	signed.IssuedAt = new(now)
+
+	ruled := request(composer1110, nil, english)
+	ruled.Links = json.RawMessage(pluginLinks)
 
 	untitled := french
 	untitled.Title = ""
@@ -83,6 +86,11 @@ func TestPgPluginVersionInsert(t *testing.T) {
 			name: "Success/Proof",
 
 			request: signed,
+		},
+		{
+			name: "Success/Links",
+
+			request: ruled,
 		},
 		{
 			name: "Success/NoMigration",

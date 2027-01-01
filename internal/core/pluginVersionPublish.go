@@ -120,6 +120,7 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 		PluginVersionKey: key,
 		Schema:           request.Schema,
 		Exports:          request.Exports,
+		Links:            json.RawMessage(`{}`),
 		Migration:        request.Migration,
 		UI:               request.UI,
 		Proof:            lo.EmptyableToPtr(request.Proof),

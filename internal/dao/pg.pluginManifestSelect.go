@@ -24,6 +24,9 @@ type PluginManifest struct {
 	Schema json.RawMessage `bun:"schema"`
 	// Exports holds the lists of linkable items an instance exposes, by name.
 	Exports json.RawMessage `bun:"exports"`
+	// Links holds the rules that derive dynamic links from the content of an instance, by relationship: an empty
+	// JSON object for a version that declares none.
+	Links json.RawMessage `bun:"links"`
 	// HasMigration reports whether the version ships a migration module.
 	HasMigration bool `bun:"has_migration"`
 
