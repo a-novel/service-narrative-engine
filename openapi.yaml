@@ -57,7 +57,7 @@ info:
     once the first one leaked: pluginVersionChecksumsList lists every version with what its new proof
     carries.
 
-  version: v1.9.1
+  version: v2.0.0
   license:
     name: RPL-1.5
     url: "https://raw.githubusercontent.com/a-novel/service-narrative-engine/refs/heads/master/LICENSE"
