@@ -72,7 +72,7 @@ func (handler *RestPluginVersionPublish) ServeHTTP(w http.ResponseWriter, r *htt
 
 	var request RestPluginVersionPublishRequest
 
-	err := httpf.DecodeClosedJSON(r.Body, &request)
+	err := decodeClosedJSON(r.Body, &request)
 	if err != nil {
 		httpf.HandleError(ctx, handler.logger, w, span, decodeErrors, err)
 

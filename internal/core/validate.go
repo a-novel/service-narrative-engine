@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"maps"
 	"math"
@@ -509,7 +511,8 @@ type jsonShape struct {
 }
 
 // broken returns the first place where a JSON value breaks the shape, as a path from the value such as
-// ".steps.id", and false when the value follows it.
+// ".steps.id", and false when the value follows it. A member the shape lacks has the sender's name, which
+// [pathKey] writes when it could read as a longer path.
 func (shape jsonShape) broken(value any) (string, bool) {
 	if shape.members == nil {
 		text, isString := value.(string)
@@ -524,9 +527,15 @@ func (shape jsonShape) broken(value any) (string, bool) {
 
 	// Go randomizes the order of a map, and the first broken member is the one reported.
 	for _, name := range slices.Sorted(maps.Keys(object)) {
-		if _, known := shape.members[name]; !known {
+		if _, known := shape.members[name]; known {
+			continue
+		}
+
+		if plainNamePattern.MatchString(name) {
 			return "." + name, true
 		}
+
+		return pathKey(name), true
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(shape.members)) {
@@ -613,13 +622,10 @@ func validatePluginExports(fl validator.FieldLevel) bool {
 	return true
 }
 
-// validatePluginLanguage reports whether a string is the BCP 47 tag of a language in its canonical spelling, as
-// "fr-FR" is. The registry keys a translation by the text of its language, so each language has one spelling
-// there: neither "FR", nor "fr_fr", nor "iw", which the tag "he" replaced. The package registers it as the
-// "pluginlanguage" struct tag.
-func validatePluginLanguage(fl validator.FieldLevel) bool {
-	text := fl.Field().String()
-
+// isPluginLanguage reports whether a text is the BCP 47 tag of a language in its canonical spelling, as "fr-FR" is.
+// The registry keys a translation by the text of its language, so each language has one spelling there: neither
+// "FR", nor "fr_fr", nor "iw", which the tag "he" replaced.
+func isPluginLanguage(text string) bool {
 	tag, err := language.Parse(text)
 
 	return err == nil && tag.String() == text
@@ -641,6 +647,14 @@ func validateJSONObject(fl validator.FieldLevel) bool {
 	return err == nil && object != nil
 }
 
+// validateMaxBytes reports whether a JSON document takes at most as many bytes as the tag says, as the database
+// stores it. The package registers it as the "maxbytes" struct tag, for the tags after it to decode none past the cap.
+func validateMaxBytes(fl validator.FieldLevel) bool {
+	bytesMax, err := strconv.Atoi(fl.Param())
+
+	return err == nil && readDocument(fl.Field().Bytes()).stored <= bytesMax
+}
+
 // validateNoNul reports whether a text holds no NUL character, which PostgreSQL stores in no text. The package
 // registers it as the "nonul" struct tag, the rule a document breaks for the same character.
 func validateNoNul(fl validator.FieldLevel) bool {
@@ -651,8 +665,7 @@ func validateNoNul(fl validator.FieldLevel) bool {
 const (
 	// ruleMax refuses a list that holds more items, or a text more characters, than its cap.
 	ruleMax = "max"
-	// ruleMaxBytes refuses a text or a document over its cap, in bytes. A document counts each of its numbers
-	// as the database stores it: written in full, without an exponent.
+	// ruleMaxBytes refuses a text or a document over its cap, in bytes. A document counts as the database stores it.
 	ruleMaxBytes = "maxbytes"
 	// ruleMaxDepth refuses a document that nests its arrays and objects deeper than its cap.
 	ruleMaxDepth = "maxdepth"
@@ -665,6 +678,8 @@ const (
 	ruleNoNul = "nonul"
 	// ruleNoLoneSurrogate refuses a document whose strings hold one half of a surrogate pair without the other.
 	ruleNoLoneSurrogate = "nolonesurrogate"
+	// rulePluginLanguage refuses a name of translations that is not a language in its one spelling.
+	rulePluginLanguage = "pluginlanguage"
 	// ruleUnique refuses an item of a list that names what an earlier item names.
 	ruleUnique = "unique"
 	// rulePluginPublished refuses a version of a plugin the registry does not hold.
@@ -680,7 +695,8 @@ const (
 // cap the configuration sets, a check over a whole document, or a check against what the registry holds. It
 // wraps [ErrInvalidRequest].
 type FieldError struct {
-	// Path locates the field in the request, in lower camel case, as "instances[2].content" does.
+	// Path locates the field in the request, in lower camel case, as "instances[2].content" does. [pathKey] writes
+	// a name the sender chose.
 	Path string
 	// Rule names the rule the field broke, as a validator tag names its own.
 	Rule string
@@ -692,6 +708,24 @@ func (err *FieldError) Error() string {
 
 func (err *FieldError) Unwrap() error {
 	return ErrInvalidRequest
+}
+
+// plainNamePattern matches a name that reads as one step of a path: not empty, and without a delimiter of a path, a
+// quote, a backslash or a control character.
+var plainNamePattern = regexp.MustCompile(`^[^.\[\]"\\\p{Cc}]+$`)
+
+// pathKey returns a name the sender chose as the path of a [FieldError] writes it, between brackets: "[order]". A
+// name [plainNamePattern] does not match is a JSON string there, as in `["steps.select"]`, so no two places share a
+// path. The string escapes what JSON.stringify does, for a client to write the same path.
+func pathKey(name string) string {
+	if plainNamePattern.MatchString(name) {
+		return "[" + name + "]"
+	}
+
+	// The name was decoded from JSON, so it is UTF-8, the one thing a JSON string cannot do without.
+	quoted, _ := jsontext.AppendQuote(nil, name)
+
+	return "[" + string(quoted) + "]"
 }
 
 // How many bytes an escape of a JSON string spans, from its backslash.
@@ -715,30 +749,51 @@ func escapedUnit(text []byte) (rune, bool) {
 	return rune(unit), err == nil
 }
 
-// readEscape reads the escape text starts with. It returns how many bytes the escape spans, and the rule it
-// breaks, if any.
+// storedWidth returns how many bytes the database writes a character of a string in. It writes a quote, a backslash and
+// the control characters JSON gives a short escape in two bytes, any other control character as a \u escape, and the
+// rest in UTF-8, whatever escape the sender chose.
+func storedWidth(char rune) int {
+	switch char {
+	case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+		return plainEscapeWidth
+	}
+
+	if char < ' ' {
+		return unitEscapeWidth
+	}
+
+	return utf8.RuneLen(char)
+}
+
+// readEscape reads the escape text starts with. It returns how many bytes the escape spans, how many the database
+// writes its character in, and the rule it breaks, if any.
 //
 // A \u escape spells one UTF-16 code unit, and JSON takes any (RFC 8259, section 7). PostgreSQL stores neither
 // NUL nor half of a surrogate pair in a jsonb value, and an escape is the only spelling of either: a raw NUL
 // is no JSON, and a raw surrogate no UTF-8.
-func readEscape(text []byte) (int, string) {
+func readEscape(text []byte) (int, int, string) {
 	unit, ok := escapedUnit(text)
 
 	switch {
+	// The one short escape of a character the database writes without one.
+	case bytes.HasPrefix(text, []byte(`\/`)):
+		return plainEscapeWidth, storedWidth('/'), ""
 	case !ok:
-		return plainEscapeWidth, ""
+		return plainEscapeWidth, plainEscapeWidth, ""
 	case unit == 0:
-		return unitEscapeWidth, ruleNoNul
+		return unitEscapeWidth, unitEscapeWidth, ruleNoNul
 	case !utf16.IsSurrogate(unit):
-		return unitEscapeWidth, ""
+		return unitEscapeWidth, storedWidth(unit), ""
 	}
 
 	low, _ := escapedUnit(text[unitEscapeWidth:])
-	if utf16.DecodeRune(unit, low) == unicode.ReplacementChar {
-		return unitEscapeWidth, ruleNoLoneSurrogate
+
+	char := utf16.DecodeRune(unit, low)
+	if char == unicode.ReplacementChar {
+		return unitEscapeWidth, unitEscapeWidth, ruleNoLoneSurrogate
 	}
 
-	return pairEscapeWidth, ""
+	return pairEscapeWidth, storedWidth(char), ""
 }
 
 // documentDigitsMax caps the digits of a number of a document, written in full. PostgreSQL stores a number of
@@ -783,9 +838,12 @@ func readNumber(text []byte) (int, int, int) {
 type documentShape struct {
 	// depth is how deep the document nests its arrays and objects.
 	depth int
-	// grown is how many bytes the document takes once stored, past its own: the database writes each number
-	// in full, and an exponent adds that many digits at most.
-	grown int
+	// stored is how many bytes the document takes once stored. The database writes one space after each comma and
+	// each colon and no other whitespace, each character of a string in its [storedWidth], and each number in full.
+	//
+	// The count is above the stored size in three cases alone: an exponent, which adds that many digits at most, a
+	// name an object repeats, which the database stores once, and -0, which it stores without its sign.
+	stored int
 	// broken is the first rule a string or a number of the document breaks, if any.
 	broken string
 }
@@ -796,7 +854,7 @@ type documentShape struct {
 // yields values that mean nothing, and never a fault.
 func readDocument(document []byte) documentShape {
 	var (
-		shape    documentShape
+		shape    = documentShape{stored: len(document)}
 		depth    int
 		inString bool
 	)
@@ -804,12 +862,17 @@ func readDocument(document []byte) documentShape {
 	for index := 0; index < len(document); index++ {
 		switch char := document[index]; {
 		case inString && char == '\\':
-			width, rule := readEscape(document[index:])
+			width, stored, rule := readEscape(document[index:])
 			shape.broken = cmp.Or(shape.broken, rule)
+			shape.stored += stored - width
 			index += width - 1
 		case char == '"':
 			inString = !inString
 		case inString:
+		case char == ' ' || char == '\t' || char == '\n' || char == '\r':
+			shape.stored--
+		case char == ',' || char == ':':
+			shape.stored++
 		case char == '{' || char == '[':
 			depth++
 			shape.depth = max(shape.depth, depth)
@@ -821,7 +884,7 @@ func readDocument(document []byte) documentShape {
 				shape.broken = cmp.Or(shape.broken, ruleMaxDigits)
 			}
 
-			shape.grown += exponent
+			shape.stored += exponent
 			index += width - 1
 		}
 	}
@@ -830,15 +893,11 @@ func readDocument(document []byte) documentShape {
 }
 
 // checkDocument returns a [FieldError] at path unless document is JSON in UTF-8 (RFC 8259, section 8.1) that
-// PostgreSQL stores, within the caps: nested depthMax levels at most, and of bytesMax bytes at most with its
-// numbers written in full, as the database stores them. PostgreSQL stores no NUL character, no half of a
-// surrogate pair, and no number of more than [documentDigitsMax] digits. The check reads nothing else of the
-// document: what the document means is the client's to check.
+// PostgreSQL stores, within the caps: nested depthMax levels at most, and of bytesMax bytes at most as the database
+// stores it, however it was sent. PostgreSQL stores no NUL character, no half of a surrogate pair, and no number of
+// more than [documentDigitsMax] digits. The check reads nothing else of the document: what the document means is the
+// client's to check.
 func checkDocument(path string, document json.RawMessage, bytesMax, depthMax int) error {
-	if len(document) > bytesMax {
-		return &FieldError{Path: path, Rule: ruleMaxBytes}
-	}
-
 	// The depth comes first: the standard library refuses a document nested past its own limit as if it were
 	// not JSON.
 	shape := readDocument(document)
@@ -852,7 +911,7 @@ func checkDocument(path string, document json.RawMessage, bytesMax, depthMax int
 		return &FieldError{Path: path, Rule: ruleJSON}
 	case shape.broken != "":
 		return &FieldError{Path: path, Rule: shape.broken}
-	case len(document)+shape.grown > bytesMax:
+	case shape.stored > bytesMax:
 		return &FieldError{Path: path, Rule: ruleMaxBytes}
 	}
 
@@ -861,20 +920,20 @@ func checkDocument(path string, document json.RawMessage, bytesMax, depthMax int
 
 func init() {
 	validations := map[string]validator.Func{
-		"notblank":       validators.NotBlank,
-		"language":       inSet(ProjectLanguages),
-		"projectlabel":   validateProjectLabel,
-		"projecttag":     validateProjectTag,
-		"logochecksum":   validateLogoChecksum,
-		"instant":        validateInstant,
-		"pluginversion":  validatePluginVersion,
-		"pluginmodule":   inSet([]PluginModuleKind{PluginModuleUI, PluginModuleMigration}),
-		"pluginschema":   validatePluginSchema,
-		"pluginexports":  validatePluginExports,
-		"pluginenglish":  validatePluginEnglish,
-		"pluginlanguage": validatePluginLanguage,
-		"jsonobject":     validateJSONObject,
-		ruleNoNul:        validateNoNul,
+		"notblank":      validators.NotBlank,
+		"language":      inSet(ProjectLanguages),
+		"projectlabel":  validateProjectLabel,
+		"projecttag":    validateProjectTag,
+		"logochecksum":  validateLogoChecksum,
+		"instant":       validateInstant,
+		"pluginversion": validatePluginVersion,
+		"pluginmodule":  inSet([]PluginModuleKind{PluginModuleUI, PluginModuleMigration}),
+		"pluginschema":  validatePluginSchema,
+		"pluginexports": validatePluginExports,
+		"pluginenglish": validatePluginEnglish,
+		"jsonobject":    validateJSONObject,
+		ruleNoNul:       validateNoNul,
+		ruleMaxBytes:    validateMaxBytes,
 	}
 
 	for tag, fn := range validations {

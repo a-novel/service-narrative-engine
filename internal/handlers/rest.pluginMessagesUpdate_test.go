@@ -120,11 +120,48 @@ func TestRestPluginMessagesUpdate(t *testing.T) {
 			expectStatus: http.StatusBadRequest,
 		},
 		{
-			// RestPluginVersionPublish covers each refusal of a closed body. This proves that the route decodes
-			// one: a member the registry does not know reaches no service.
+			// The body is closed: a member the registry does not know, in another case, or sent twice reaches no
+			// service.
 			name: "Error/UnknownMember",
 
 			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `}, "proof": "a.b.c"}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/MemberOtherCase",
+
+			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `}, "Languages": {}}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMember",
+
+			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `}, "languages": {}}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMemberEscaped",
+
+			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `}, "l\u0061nguages": {}}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedLanguage",
+
+			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {` + english + `, "en": {}}}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMemberOfLanguage",
+
+			body: `{"plugin": "scenes-composer", "version": "1.10.0", "languages": {
+				"en": {"title": "Scenes Composer", "description": "a", "messages": {}, "messages": {}}
+			}}`,
 
 			expectStatus: http.StatusBadRequest,
 		},

@@ -98,11 +98,39 @@ func TestRestPluginVersionProofsUpdate(t *testing.T) {
 			expectStatus: http.StatusBadRequest,
 		},
 		{
-			// RestPluginVersionPublish covers each refusal of a closed body. This proves that the route decodes
-			// one: a member the registry does not know reaches no service.
+			// The body is closed: a member the registry does not know, in another case, or sent twice reaches no
+			// service.
 			name: "Error/UnknownMember",
 
 			body: `{"proofs": [{"plugin": "timeline", "version": "2.0.0-dev.1", "proof": "a.b.c", "apiKeyID": "other"}]}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/MemberOtherCase",
+
+			body: `{"proofs": [` + timeline + `], "Proofs": []}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMember",
+
+			body: `{"proofs": [` + timeline + `], "proofs": []}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMemberEscaped",
+
+			body: `{"proofs": [` + timeline + `], "pr\u006fofs": []}`,
+
+			expectStatus: http.StatusBadRequest,
+		},
+		{
+			name: "Error/RepeatedMemberOfProof",
+
+			body: `{"proofs": [{"plugin": "timeline", "version": "2.0.0-dev.1", "proof": "a.b.c", "proof": "d.e.f"}]}`,
 
 			expectStatus: http.StatusBadRequest,
 		},

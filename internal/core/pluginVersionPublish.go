@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,9 +45,9 @@ type PluginVersionPublishRequest struct {
 	// JSON object as their value: any other keyword with one, as a custom annotation, is refused. Each keyword
 	// of [pluginSchemaValues] holds a value of its type, as "required" holds a list of names, and "$schema",
 	// at the root alone, names draft 2020-12. A "pattern" is not compiled.
-	Schema json.RawMessage `validate:"required,max=262144,pluginschema"`
+	Schema json.RawMessage `validate:"required,maxbytes=262144,pluginschema"`
 	// Exports holds the lists of linkable items an instance exposes, by name, in 256 KiB at most.
-	Exports json.RawMessage `validate:"required,max=262144,pluginexports"`
+	Exports json.RawMessage `validate:"required,maxbytes=262144,pluginexports"`
 	// Links holds the rules that derive dynamic links from the content of an instance, by relationship, in 256
 	// KiB at most. Nil when the version declares none.
 	Links json.RawMessage
@@ -58,7 +59,7 @@ type PluginVersionPublishRequest struct {
 
 	// Languages holds the translations of the version by language, a BCP 47 tag in its canonical spelling, as
 	// "fr-FR" is: [PluginLanguageEnglish], and 99 other languages at most.
-	Languages map[string]PluginTranslation `validate:"required,pluginenglish,max=100,dive,keys,pluginlanguage,endkeys"`
+	Languages map[string]PluginTranslation `validate:"required,pluginenglish,max=100,dive"`
 
 	// Proof is the token the API key of the request signed for the version: a compact JWT of type "proof+jwt",
 	// of 4096 characters at most. Its claims name the plugin and the version, and carry the SHA-256 of each
@@ -99,7 +100,12 @@ func (service *PluginVersionPublish) Exec(ctx context.Context, request *PluginVe
 		attribute.String("plugin.version", request.Version),
 	)
 
-	err := validate.Struct(request)
+	err := checkPluginLanguages(request.Languages)
+	if err != nil {
+		return otel.ReportError(span, err)
+	}
+
+	err = validate.Struct(request)
 	if err != nil {
 		return otel.ReportError(span, errors.Join(err, ErrInvalidRequest))
 	}
@@ -185,7 +191,11 @@ func checkPluginLinks(links, exports json.RawMessage) error {
 
 	var rules map[string]any
 
-	err = json.Unmarshal(links, &rules)
+	// A number too large for a float64 breaks the shape at its own place, as any other number does.
+	decoder := json.NewDecoder(bytes.NewReader(links))
+	decoder.UseNumber()
+
+	err = decoder.Decode(&rules)
 	if err != nil || rules == nil {
 		return &FieldError{Path: "links", Rule: rulePluginLinks}
 	}
@@ -193,7 +203,7 @@ func checkPluginLinks(links, exports json.RawMessage) error {
 	// Go randomizes the order of a map, and the first refused rule is the one reported.
 	for _, relationship := range slices.Sorted(maps.Keys(rules)) {
 		if place, broken := pluginRuleShape.broken(rules[relationship]); broken {
-			return &FieldError{Path: "links[" + relationship + "]" + place, Rule: rulePluginLinks}
+			return &FieldError{Path: "links" + pathKey(relationship) + place, Rule: rulePluginLinks}
 		}
 	}
 
@@ -225,7 +235,7 @@ func checkPluginLinkTargets(rules map[string]any, exports json.RawMessage) error
 
 		for _, member := range []string{pluginSelectMember, "id"} {
 			if steps[member] != export[member] {
-				return &FieldError{Path: "links[" + relationship + "].steps." + member, Rule: rulePluginLinks}
+				return &FieldError{Path: "links" + pathKey(relationship) + ".steps." + member, Rule: rulePluginLinks}
 			}
 		}
 	}

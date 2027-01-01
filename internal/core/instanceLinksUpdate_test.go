@@ -53,6 +53,8 @@ func TestInstanceLinksUpdate(t *testing.T) {
 	// longest is a text of the most characters a target holds, each of two bytes.
 	longest := strings.Repeat("é", caps.LinkTargetLength)
 
+	longestJSON := strings.NewReplacer("scenes/a", longest, "cast/b", longest).Replace(linkJSON)
+
 	written := &daoMock[*dao.InstanceLinksUpdateRow]{resp: &dao.InstanceLinksUpdateRow{UpdatedAt: editedAt}}
 
 	testCases := []struct {
@@ -136,6 +138,46 @@ func TestInstanceLinksUpdate(t *testing.T) {
 			expect: &core.WrittenInstanceLinks{UpdatedAt: editedAt},
 		},
 		{
+			// One byte under the links Error/TooLarge refuses.
+			name: "Success/MostBytes",
+
+			request: withLinks(
+				changed(func(link *core.Link) { link.Source, link.Destination.Target = longest, longest }),
+				changed(func(link *core.Link) { link.Source, link.Destination.Target = longest, longest }),
+				changed(func(link *core.Link) {
+					link.Source, link.Destination.Target, link.Relationship = longest, longest, "therefor"
+				}),
+			),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   written,
+			bytesMock: withinBudget,
+
+			expectLinks: "[" + longestJSON + "," + longestJSON + "," + strings.Replace(longestJSON, "therefore", "therefor", 1) +
+				"]",
+			expect: &core.WrittenInstanceLinks{UpdatedAt: editedAt},
+		},
+		{
+			// The encoder writes an ampersand in six bytes, and the database stores it in one.
+			name: "Success/MostBytesEscaped",
+
+			request: withLinks(
+				changed(func(link *core.Link) { link.Source, link.Destination.Target = longest, longest }),
+				changed(func(link *core.Link) { link.Source, link.Destination.Target = longest, longest }),
+				changed(func(link *core.Link) {
+					link.Source, link.Destination.Target, link.Relationship = longest, longest, "cause&so"
+				}),
+			),
+
+			lockMock:  &daoMock[bool]{resp: true},
+			daoMock:   written,
+			bytesMock: withinBudget,
+
+			expectLinks: "[" + longestJSON + "," + longestJSON + "," +
+				strings.Replace(longestJSON, "therefore", `cause\u0026so`, 1) + "]",
+			expect: &core.WrittenInstanceLinks{UpdatedAt: editedAt},
+		},
+		{
 			// An omitted list never wipes the links.
 			name: "Error/NoLinks",
 
@@ -206,8 +248,8 @@ func TestInstanceLinksUpdate(t *testing.T) {
 			expectField: &core.FieldError{Path: "links[0].relationship", Rule: "maxbytes"},
 		},
 		{
-			// Three links whose targets hold the most characters weigh 436 bytes, one past the most the links of
-			// an instance hold.
+			// Three links whose targets hold the most characters weigh 462 bytes as the database stores them, with a
+			// space after each of their 15 colons and 11 commas: one past the most the links of an instance hold.
 			name: "Error/TooLarge",
 
 			request: withLinks(

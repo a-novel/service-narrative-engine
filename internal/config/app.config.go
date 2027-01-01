@@ -59,8 +59,9 @@ type Limits struct {
 // Caps bounds the documents a project stores: the content of its instances, and their links.
 // The service never reads what a document means, so these are the only rules it holds one to.
 type Caps struct {
-	// ContentBytes caps the content of an instance, in bytes of JSON. A number counts written in full, as the
-	// database stores it, so an exponent adds its digits.
+	// ContentBytes caps the content of an instance, in bytes of JSON as the database stores it: with one space after
+	// each comma and each colon and no other whitespace, each character in UTF-8 unless JSON needs its escape, and
+	// each number in full, so an exponent adds its digits.
 	ContentBytes int
 	// DocumentDepth caps how deep a content nests its arrays and objects.
 	DocumentDepth int
@@ -70,7 +71,7 @@ type Caps struct {
 
 	// Links caps how many links an instance stores.
 	Links int
-	// LinksBytes caps the links of an instance, in bytes of JSON.
+	// LinksBytes caps the links of an instance, in bytes of JSON as the database stores it.
 	LinksBytes int
 	// LinkTargetLength caps the target of either end of a link, in characters.
 	LinkTargetLength int

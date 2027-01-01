@@ -44,6 +44,8 @@ func TestRestPluginVersionPublish(t *testing.T) {
 		version = `"plugin": "scenes-composer", "version": "1.10.0", "schema": ` + schema + `, "exports": ` + exports +
 			`, "ui": "` + ui + `"`
 
+		loose = `{"order": 1, "order": {"\ud83d": "` + "\xff" + `"}}`
+
 		proof   = "header.claims.signature"
 		purpose = servicejsonkeys.APIKeyPurposePublishNarrativeEnginePlugin
 	)
@@ -94,12 +96,14 @@ func TestRestPluginVersionPublish(t *testing.T) {
 	provenClaims["scope"] = config.PermissionPluginPublish
 	provenToken := key.Sign(t, servicejsonkeystest.TypRequestToken, provenClaims)
 
-	testCases := []struct {
+	type publishCase struct {
 		name string
 
 		body string
 		// token is the request token the request carries as a Bearer token, none when empty.
 		token string
+		// bodyLimit caps the body the handler reads, as the route's limit does. Zero leaves it uncapped.
+		bodyLimit int64
 
 		// serviceRequest is the version the handler asks the service for. The service is not called when it is
 		// nil.
@@ -109,7 +113,9 @@ func TestRestPluginVersionPublish(t *testing.T) {
 		expectStatus   int
 		expectLocation string
 		expectResponse any
-	}{
+	}
+
+	testCases := []publishCase{
 		{
 			name: "Success",
 
@@ -165,6 +171,19 @@ func TestRestPluginVersionPublish(t *testing.T) {
 				`, ` + french + `}}`,
 
 			serviceRequest: published(func(request *core.PluginVersionPublishRequest) { request.Links = []byte(links) }),
+
+			expectStatus:   http.StatusCreated,
+			expectLocation: "/v1/plugin/version?plugin=scenes-composer&version=1.10.0",
+		},
+		{
+			// A document of the body keeps its own rules, which the service holds it to: here a name that appears
+			// twice, half of a surrogate pair, and a string that is not UTF-8.
+			name: "Success/DocumentOfItsOwnRules",
+
+			body: `{` + version + `, "links": ` + loose + `, "migration": "` + migrate + `", "languages": {` + english +
+				`, ` + french + `}}`,
+
+			serviceRequest: published(func(request *core.PluginVersionPublishRequest) { request.Links = []byte(loose) }),
 
 			expectStatus:   http.StatusCreated,
 			expectLocation: "/v1/plugin/version?plugin=scenes-composer&version=1.10.0",
@@ -234,6 +253,14 @@ func TestRestPluginVersionPublish(t *testing.T) {
 			expectStatus: http.StatusBadRequest,
 		},
 		{
+			name: "Error/BodyTooLarge",
+
+			body:      whole,
+			bodyLimit: int64(len(whole)) - 1,
+
+			expectStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
 			// A refused version names the field that breaks a rule, by its path in the body.
 			name: "Error/InvalidFields",
 
@@ -283,6 +310,40 @@ func TestRestPluginVersionPublish(t *testing.T) {
 		},
 	}
 
+	// A member of the body is spelled exactly and appears once. Another spelling or a second value would take the place
+	// of the first in silence, and nothing reaches the service.
+	for name, members := range map[string]string{
+		"OtherCase":      `"links": ` + links + `, "Links": {}`,
+		"OtherCaseAlone": `"Links": ` + links,
+		"Repeated":       `"links": ` + links + `, "links": {}`,
+		"RepeatedAsIs":   `"links": ` + links + `, "links": ` + links,
+		// An escape spells the same name.
+		"RepeatedEscaped": `"links": ` + links + `, "l\u0069nks": {}`,
+		"RepeatedText":    `"ui": "export default {};"`,
+		"RepeatedNull":    `"migration": "` + migrate + `", "migration": null`,
+		"RepeatedObject":  `"languages": {}`,
+	} {
+		testCases = append(testCases, publishCase{
+			name:         "Error/Member/" + name,
+			body:         `{` + version + `, "languages": {` + english + `}, ` + members + `}`,
+			expectStatus: http.StatusBadRequest,
+		})
+	}
+
+	for name, languages := range map[string]string{
+		"Repeated":         english + `, ` + english,
+		"RepeatedEscaped":  english + `, "\u0065n": {}`,
+		"RepeatedMember":   `"en": {"title": "Scenes Composer", "description": "a", "messages": {}, "title": "Composer"}`,
+		"RepeatedMessages": `"en": {"title": "Scenes Composer", "description": "a", "messages": {}, "messages": {}}`,
+		"OtherCaseMember":  `"en": {"title": "Scenes Composer", "description": "a", "messages": {}, "Title": "Composer"}`,
+	} {
+		testCases = append(testCases, publishCase{
+			name:         "Error/Language/" + name,
+			body:         `{` + version + `, "languages": {` + languages + `}}`,
+			expectStatus: http.StatusBadRequest,
+		})
+	}
+
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
@@ -307,6 +368,10 @@ func TestRestPluginVersionPublish(t *testing.T) {
 				Post("/v1/plugin/version", handlers.NewRestPluginVersionPublish(service, configtest.Logger).ServeHTTP)
 
 			w := httptest.NewRecorder()
+			if testCase.bodyLimit > 0 {
+				request.Body = http.MaxBytesReader(w, request.Body, testCase.bodyLimit)
+			}
+
 			router.ServeHTTP(w, request)
 
 			response := w.Result()
