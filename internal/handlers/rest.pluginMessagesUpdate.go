@@ -54,7 +54,7 @@ func (handler *RestPluginMessagesUpdate) ServeHTTP(w http.ResponseWriter, r *htt
 
 	var request RestPluginMessagesUpdateRequest
 
-	err := decodeClosedJSON(r.Body, &request)
+	err := httpf.DecodeClosedJSON(r.Body, &request)
 	if err != nil {
 		httpf.HandleError(ctx, handler.logger, w, span, decodeErrors, err)
 

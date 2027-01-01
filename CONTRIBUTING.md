@@ -47,7 +47,7 @@ An instance's content and its links are JSON documents the client owns. The serv
 
 A document write names the `updatedAt` it read, and its statement applies only while the row still holds that value. The content and the links of an instance carry a stamp each, so a write of one never makes a write of the other stale. An instance that never wrote its links holds no stamp for them, and its first links write names none. PostgreSQL keeps microseconds, so the value travels as the exact text the service sent: a client that parses it into a JavaScript date loses three digits, and every write of it then answers 409.
 
-`internal/dao` holds one statement per file, `pg.<operation>.sql` beside its `pg.<operation>.go`, and `internal/handlers` one route per `rest.<operation>.go`, with the shared error maps in `rest.errors.go`, the per-caller limits in `rest.limit.go`, and in `rest.body.go` the decoder of the routes that write the registry, which refuses a member of their body that is unknown, in another case, or sent twice. golib's `httpf` answers the ping and runs the health probes, which `rest.health.go` lists: `postgres.Health` and JSON Keys.
+`internal/dao` holds one statement per file, `pg.<operation>.sql` beside its `pg.<operation>.go`, and `internal/handlers` one route per `rest.<operation>.go`, with the shared error maps in `rest.errors.go` and the per-caller limits in `rest.limit.go`. The routes that write the registry decode their body with golib's `httpf.DecodeClosedJSON`, which refuses a member that is unknown, in another case, or sent twice. `httpf` also answers the ping and runs the health probes, which `rest.health.go` lists: `postgres.Health` and JSON Keys.
 
 ## Transactions
 
